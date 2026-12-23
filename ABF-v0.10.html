@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阵 · 锋矢破阵 v0.10</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101d21;color:#eee4ce;font:15px system-ui}main{max-width:1224px;margin:auto;padding:12px}header,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}h1{font:bold 23px serif;margin:0 auto 0 0}button,select{padding:9px 14px;border:1px solid #51605a;background:#24383b;color:inherit;border-radius:6px;font:inherit;cursor:pointer}.on,#play{background:#edd29a;color:#17272b}button:disabled{opacity:.4}canvas{display:block;width:100%;touch-action:none;border-radius:8px}p{font-size:14px;color:#b8c7c2;line-height:1.6;margin:8px 0}#status{color:#e9c887;min-height:24px}.meter{width:90px;height:6px;background:#344645;display:inline-block;vertical-align:middle}.meter i{display:block;height:100%;background:#dfc474}#score{font-variant-numeric:tabular-nums}label{display:flex;gap:6px;align-items:center}@media(max-width:600px){main{padding:4px}h1{font-size:18px}button,select{padding:6px;font-size:13px}p{font-size:12px}}
+body{background:radial-gradient(ellipse at top,#243131,#101718 76%);min-height:100vh}
+main{max-width:min(1090px,calc((100dvh - 160px)*1.5 + 24px));min-width:min(100%,630px)}
+header{margin:0 0 10px}h1{letter-spacing:3px;font:700 23px SimSun,serif}small{font:12px system-ui;color:#cdb483;letter-spacing:1px}
+button{background:#1e2b2b;border-color:#53605a;border-radius:5px;padding:8px 14px}button:hover{border-color:#efd396}
+button.on,#charge{background:#edcc8d;color:#211c14;border-color:#ffe6af}#charge{font-weight:bold;min-width:140px;letter-spacing:2px;font-size:18px}#play{background:transparent;color:inherit}
+canvas{box-shadow:0 0 0 1px #b6995c77,0 12px 35px #0004;cursor:crosshair}
+#controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0 0}#status{margin-right:auto;line-height:24px;font-variant-numeric:tabular-nums}
+body.drill .training,body:not(.drill) .impact{display:none}#score{font-size:14px;color:#bbd6d5}p{text-align:center}
+@media(max-width:680px){main{padding:10px}header{gap:6px}h1{font-size:18px}button{padding:9px 10px}#score{order:4;width:100%}#status{width:100%;font-size:13px}#charge{min-width:100px;flex:1}#controls{gap:5px}body.drill canvas{aspect-ratio:1/1;object-fit:cover}p{text-align:left}}
+</style>
+<body class="drill"><main><header><h1>阵 · 锋矢破阵 <small>v0.10</small></h1><span id="score"></span><button id="mode">自由排阵</button><button id="sound" class="impact">音效：开</button></header>
+<nav class="training"><span>全队阵型</span><button data-form="line">横阵</button><button data-form="crescent">新月阵</button><button data-form="wedge">锋矢阵</button><button id="stop">停止</button><button id="turn">右转90°</button></nav>
+<canvas width="1200" height="800" aria-label="500人队伍的锋矢冲阵与自由排阵"></canvas>
+<div id="controls"><div id="status"></div><button id="slow" class="impact">慢放 ×0.35</button><button id="play">暂停</button><button id="reset">重置</button><button id="charge" class="impact">冲阵</button></div>
+<p class="impact">点场地选突破口，按「冲阵」出发。空格键可冲阵或再来一次。</p>
+<p class="training">点地面移动整支队伍。拖线指定目的地与朝向。随时切换阵型，暂停可观察队形。</p></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),g=canvas.getContext('2d');
+const N=500,DT=1/40,clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),angle=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+let army,paused=false,drag=null,time=0,drill=true,run,slow=false,sound=true,audio,last=null,acc=0;
+const STEP=1/80;
+const names={line:'横阵',crescent:'新月阵',wedge:'锋矢阵'};
+function slots(type){
+ let out=[];
+ if(type==='wedge'){
+ for(let row=0;row<25;row++)for(let col=0;col<20;col++){
+ let side=col<10?-1:1,k=col<10?9-col:col-10;
+ out.push({x:side*(k*8+4+row*4),y:100-row*7.4-k*3});
+ }
+ }else for(let row=0;row<10;row++)for(let col=0;col<50;col++){
+ let x=(col-24.5)*9.5,y=(row-4.5)*9.5;
+ if(type==='crescent')y+=65*Math.pow(Math.abs(x)/233,1.6)-24;
+ out.push({x,y});
+ }
+ let cx=out.reduce((a,p)=>a+p.x,0)/N,cy=out.reduce((a,p)=>a+p.y,0)/N;
+ return out.map(p=>({x:p.x-cx,y:p.y-cy}));
+}
+function target(a,p){let fx=Math.cos(a.face),fy=Math.sin(a.face);return{x:a.x-fy*p.x+fx*p.y,y:a.y+fx*p.x+fy*p.y}}
+function reset(lane=600){
+ time=0;paused=false;drag=null;last=null;acc=0;
+ if(drill){setField(lane);return}
+ army={x:600,y:460,face:-Math.PI/2,want:-Math.PI/2,type:'line',goal:null,slots:slots('line')};
+ army.soldiers=army.slots.map((p,id)=>({...target(army,p),id,vx:0,vy:0}));
+}
+function reshape(type){army.type=type;army.slots=slots(type)}
+function move(p,heading){army.goal={x:clamp(p.x,280,920),y:clamp(p.y,280,520)};army.want=heading??Math.atan2(army.goal.y-army.y,army.goal.x-army.x)}
+function stop(){army.goal=null}
+function tick(){
+ if(paused)return;
+ if(drill){advance();return}
+ time+=DT;
+ let delta=angle(army.want,army.face);
+ army.face+=clamp(delta,-.48*DT,.48*DT);
+ let lag=0;
+ for(let i=0;i<N;i++){let q=target(army,army.slots[i]),s=army.soldiers[i];lag=Math.max(lag,Math.hypot(s.x-q.x,s.y-q.y))}
+ if(army.goal&&Math.abs(delta)<.18){
+ let dx=army.goal.x-army.x,dy=army.goal.y-army.y,d=Math.hypot(dx,dy);
+ let step=Math.min(d,36*clamp(1-(lag-12)/90,0,1)*DT);
+ if(d<1)army.goal=null;else{army.x+=dx/d*step;army.y+=dy/d*step}
+ }
+ // Every soldier has a persistent slot. Local separation resolves crowds during reformation.
+ let grid=new Map(),cell=9;
+ for(let s of army.soldiers){let key=Math.floor(s.x/cell)+','+Math.floor(s.y/cell);if(!grid.has(key))grid.set(key,[]);grid.get(key).push(s)}
+ let next=[];
+ for(let i=0;i<N;i++){
+ let s=army.soldiers[i],q=target(army,army.slots[i]),dx=q.x-s.x,dy=q.y-s.y,d=Math.hypot(dx,dy);
+ let speed=Math.min(64,d*3),vx=d?dx/d*speed:0,vy=d?dy/d*speed:0;
+ let cx=Math.floor(s.x/cell),cy=Math.floor(s.y/cell);
+ for(let ox=-1;ox<=1;ox++)for(let oy=-1;oy<=1;oy++)for(let v of grid.get((cx+ox)+','+(cy+oy))||[]){
+ if(s===v)continue;let x=s.x-v.x,y=s.y-v.y,r=Math.hypot(x,y);
+ if(r<7){if(r<.001){x=s.id<v.id?1:-1;y=0;r=1}let k=(7-r)*12/r;vx+=x*k;vy+=y*k}
+ }
+ next.push({vx,vy});
+ }
+ army.soldiers.forEach((s,i)=>{let v=next[i],k=Math.min(1,72/Math.max(1,Math.hypot(v.vx,v.vy)));s.vx=v.vx*k;s.vy=v.vy*k;s.x+=s.vx*DT;s.y+=s.vy*DT});
+}
+function assaultSlots(){
+ const places=[];
+ for(let rank=1;rank<=22;rank++){
+  const width=Math.min(rank*2,40);
+  for(let i=0;i<width;i++)places.push({x:(i-(width-1)/2)*8.8,y:134-(rank-1)*9.7});
+ }
+ return places;
+}
+function setField(lane){
+ army={x:clamp(lane,440,760),y:650,face:-Math.PI/2,type:'wedge',slots:assaultSlots()};
+ const tip=Math.max(...army.slots.map(place=>place.y));
+ army.soldiers=army.slots.map((place,id)=>({...target(army,place),id,strain:0,hits:0,down:false,depth:tip-place.y,exited:null}));
+ run={phase:'ready',speed:0,count:0,impact:null,freeze:0,lastBeat:-1,breach:null,losses:0,reds:[],columns:[]};
+ showStrength();
+ for(let col=0;col<60;col++){
+  const left=600+(col-29.5)*12;
+  const near=army.soldiers.filter(person=>Math.abs(person.x-left)<=10);
+  const ranks=[];
+  for(let row=0;row<8;row++){
+   const person={x:left,push:0,y:384-row*12,col,row,id:col*8+row,hit:null,z:0};
+   ranks.push(person);run.reds.push(person);
+  }
+  if(near.length)run.columns.push({near,ranks});
+ }
+}
+function noise(seed){const value=Math.sin(seed*57.37+8)*14653.7;return value-Math.floor(value)}
+function beat(pitch,volume,length){
+ if(!audio||!sound)return;
+ const tone=audio.createOscillator(),gain=audio.createGain(),start=audio.currentTime;
+ tone.type='triangle';tone.frequency.setValueAtTime(pitch,start);
+ tone.frequency.exponentialRampToValueAtTime(pitch*.24,start+length);
+ gain.gain.setValueAtTime(volume,start);gain.gain.exponentialRampToValueAtTime(.001,start+length);
+ tone.connect(gain).connect(audio.destination);tone.start();tone.stop(start+length);
+}
+function thud(){
+ if(!audio||!sound)return;
+ const clip=audio.createBuffer(1,Math.floor(audio.sampleRate*.32),audio.sampleRate);
+ const data=clip.getChannelData(0);
+ let low=0;
+ for(let i=0;i<data.length;i++){
+  low=.84*low+.16*(noise(i)-.5);
+  data[i]=(low*2+(noise(i+91)-.5)*.25)*Math.exp(-5*i/data.length);
+ }
+ const source=audio.createBufferSource();
+ source.buffer=clip;source.connect(audio.destination);source.start();
+}
+function enableSound(){
+ if(sound&&window.AudioContext){audio??=new AudioContext();audio.resume()}
+}
+function showStrength(){
+ $('score').textContent='锋矢阵 · 剩余 '+(N-run.losses)+' 人 · 损耗 '+run.losses+' 人';
+}
+function charge(){
+ if(!drill)return;
+ reset(army.x);run.phase='rush';enableSound();beat(250,.22,.31);
+}
+function launch(person){
+ const side=person.x<army.x?-1:1,offset=Math.abs(person.x-army.x);
+ const force=clamp(run.speed/310,.45,1),lift=noise(person.id),spread=noise(person.id+590);
+ // 传递挤压到相邻纵列，未直接接触者只退让。
+ for(let dc=-3;dc<=3;dc++)for(let dr=0;dr<=3;dr++){
+  const next=run.reds[(person.col+dc)*8+person.row+dr];
+  if(!next||next.col!==person.col+dc||next.hit!==null)continue;
+  next.push=Math.max(next.push,(4-Math.abs(dc))*(4-dr)*1.55);
+ }
+ person.hit=time;person.fromX=person.x;person.fromY=person.y;
+ person.duration=.37+.3*lift+.12*force;
+ const heavy=lift>.57||offset<26;
+ person.height=heavy?(38+70*lift)*force:5+lift*16;
+ if(!heavy)person.duration*=.74;
+ person.dx=side*(Math.max(20,181-offset)+spread*(heavy?130:54))*(.78+.22*force);
+ person.dy=-(6+noise(person.id+830)*(heavy?130:52)+Math.max(0,60-offset))*force;
+ person.spin=side*(Math.PI*1.5+lift*5);
+ run.count++;
+ if(run.impact===null){
+  run.impact=time;run.freeze=.065;run.lastBeat=time;beat(150,.62,.55);beat(670,.15,.08);thud();
+ }
+}
+// 接触后，前排先压缩，后排依次跟进。偏移相对原站位计算，归位时不累计误差。
+function followThrough(){
+ const age=run.impact===null?0:time-run.impact;
+ let regrouping=false;
+ for(const person of army.soldiers){
+  if(person.down)continue;
+  const place=army.slots[person.id],t=age-person.depth*.002;
+  let lag=0;
+  if(t>0&&t<.16)lag=17*(1-(1-t/.16)**2);
+  else if(t>=.16&&t<.52)lag=6+11*Math.cos(Math.PI*(t-.16)/.36);
+  else if(t>=.52&&t<.84)lag=-2.5*(1+Math.cos(Math.PI*(t-.52)/.32));
+  person.y=army.y-place.y+lag*.54;
+  person.y+=Math.min(1,time*5)*Math.sin(time*18+person.id*73)*1.75*clamp((army.y-164)/55,0,1);
+  if(person.hits&&person.y>285)person.y+=Math.min(6,person.hits*1.4)*clamp((person.y-285)/26,0,1);
+  // 出阵后两翼略微张开再收回。此时该士兵已离开最后一排的接触范围。
+  if(person.y>285)continue;
+  person.exited??=time;
+  const exit=Math.min((time-person.exited)/.56,1);
+  if(exit<1)regrouping=true;
+  person.x=army.x+place.x*(1+.095*16*exit**2*(1-exit)**2);
+ }
+ return regrouping;
+}
+function advance(){
+ if(run.phase!=='rush')return;
+ time+=STEP;
+ const distance=army.y-164;
+ const burst=run.breach!==null;
+ run.speed=Math.min(burst?435:350,run.speed+(burst?1400:470)*STEP,Math.sqrt(2*730*distance));
+ const travel=Math.min(distance,run.speed*STEP);
+ army.y-=travel;
+ const regrouping=followThrough();
+ for(const p of run.reds)if(p.hit===null&&p.push){
+  p.y-=(p.y-(384-p.row*12-p.push))*STEP*22;p.push*=1-STEP*2.5;
+ }
+ const before=run.count,previousLosses=run.losses;
+ for(const {ranks,near} of run.columns){
+  for(const person of ranks){
+   if(person.hit!==null)continue;
+   const striker=near.find(other=>!other.down&&(person.x-other.x)**2+(person.y-other.y)**2<=100);
+   if(!striker)continue;
+   launch(person);
+   if(!burst&&run.breach===null&&person.row===7&&Math.abs(person.x-army.x)<38){
+    run.breach=time;thud();beat(330,.35,.4);beat(110,.6,.55);
+   }
+   striker.hits++;
+   const flank=Math.abs(person.x-army.x)/180;
+   striker.strain+=(.55+190/(run.speed+95))*(.9+.4*flank);
+   if(striker.strain>5+noise(striker.id+211)*5){
+    striker.fall=time;
+    striker.side=Math.sign(striker.x-army.x)||1;
+    striker.down=true;
+    run.losses++;
+   }
+  }
+ }
+ if(previousLosses!==run.losses)showStrength();
+ if(run.count>before){
+  run.speed=Math.max(100,run.speed-(before===0?205:0)-(run.count-before)*(burst?.45:5));
+  if(time-run.lastBeat>.085){run.lastBeat=time;beat(130+noise(run.count)*150,.18,.18)}
+ }else if(!run.count&&time-run.lastBeat>.24){run.lastBeat=time;beat(115,.12,.16)}
+ let moving=false;
+ for(const person of run.reds){
+  if(person.hit===null)continue;
+  const progress=(time-person.hit)/person.duration,flight=Math.min(1,progress);
+  const bounce=clamp((progress-1)*4,0,1);
+  const slide=flight*(1.5-.5*flight)+bounce*.07;
+  person.x=person.fromX+person.dx*slide;person.y=person.fromY+person.dy*slide;
+  person.z=4*person.height*flight*(1-flight)+32*bounce*(1-bounce);
+  person.rotation=person.spin*flight+bounce*.6;
+  if(progress<1.25)moving=true;
+ }
+ if(army.y<=164&&!moving&&!regrouping){run.phase='done';run.speed=0}
+}
+function pos(event){
+ const rect=canvas.getBoundingClientRect(),scale=drill?Math.max(rect.width/1200,rect.height/800):rect.width/1200;
+ return{x:600+(event.clientX-rect.left-rect.width/2)/scale,y:(event.clientY-rect.top)*800/rect.height};
+}
+canvas.onpointerdown=event=>{
+ if(drill){if(run.phase!=='rush')reset(pos(event).x);return}
+ drag={a:pos(event),b:pos(event)};canvas.setPointerCapture(event.pointerId);
+};
+canvas.onpointermove=e=>{if(drag)drag.b=pos(e)};
+canvas.onpointercancel=()=>drag=null;
+canvas.onpointerup=e=>{if(!drag)return;let p=pos(e),d=Math.hypot(p.x-drag.a.x,p.y-drag.a.y);move(drag.a,d>15?Math.atan2(p.y-drag.a.y,p.x-drag.a.x):undefined);drag=null};
+document.querySelectorAll('[data-form]').forEach(b=>b.onclick=()=>reshape(b.dataset.form));
+$('play').onclick=()=>{paused=!paused;last=null};$('reset').onclick=()=>reset();$('stop').onclick=stop;
+$('mode').onclick=()=>{drill=!drill;document.body.classList.toggle('drill',drill);slow=false;reset()};
+$('charge').onclick=charge;
+$('slow').onclick=()=>{slow=!slow};
+$('sound').onclick=()=>{sound=!sound;enableSound();$('sound').textContent=sound?'音效：开':'音效：关'};
+window.addEventListener('keydown',event=>{
+ if(drill&&event.code==='Space'&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();charge()}
+});
+$('turn').onclick=()=>{stop();army.want+=Math.PI/2};
+let terrain;
+function fieldTexture(){
+ const tile=document.createElement('canvas');tile.width=1200;tile.height=800;
+ const brush=tile.getContext('2d'),light=brush.createRadialGradient(600,395,50,600,395,710);
+ light.addColorStop(0,'#87845d');light.addColorStop(.52,'#565f46');light.addColorStop(1,'#243832');
+ brush.fillStyle=light;brush.fillRect(0,0,1200,800);
+ for(let index=0;index<14500;index++){
+  const wide=index<1700;
+  brush.fillStyle=wide?(index%2?'#ffd89b07':'#182a220b'):(index%2?'#e6d99124':'#1d271c28');
+  brush.beginPath();brush.ellipse(noise(index)*1200,noise(index+20000)*800,wide?58:2.8,wide?19:1,noise(index+40000)-.5,0,Math.PI*2);brush.fill();
+ }
+ brush.strokeStyle='#ebe2ae42';brush.lineWidth=1;
+ brush.strokeRect(24,24,1152,752);brush.strokeRect(29,29,1142,742);
+ for(let mark=60;mark<1180;mark+=30){
+  const length=mark%150===0?14:6;brush.fillStyle='#eee2ab54';
+  brush.fillRect(mark,29,1,length);brush.fillRect(mark,771-length,1,length);
+ }
+ for(const side of [1,-1]){
+  brush.save();brush.translate(600,400);brush.scale(side,1);
+  for(const top of [-1,1]){
+   brush.save();brush.scale(1,top);brush.translate(574,374);
+   brush.strokeStyle='#ecd7a6';brush.lineWidth=3;brush.strokeRect(-8,-8,16,16);brush.strokeRect(-26,-26,18,18);
+   brush.restore();
+  }
+  brush.restore();
+ }
+ return tile;
+}
+function groundUnit(person,blue){
+ const left=Math.round(person.x),base=Math.round(person.y),width=blue?8:10;
+ g.fillStyle='#191b1c82';g.fillRect(left-width/2+1,base-2,width,9);
+ g.fillStyle=blue?'#102f48':'#532524';g.fillRect(left-width/2,base-4,width,9);
+ g.fillStyle=blue?'#45bade':'#e05840';g.fillRect(left-width/2,base-3,width,5);
+ g.fillStyle=blue?'#b4effd':'#ffac76';g.fillRect(left-width/2,base-3,width,1.5);
+ g.fillStyle='#292d30';g.fillRect(left-2.5,base-4,5,6);
+ g.fillStyle=blue?'#ddf4ed':'#ffdeac';g.fillRect(left-2,base-4,4,3);
+}
+function flyingUnit(person){
+ const lift=person.z/80,scale=1+lift*.94;
+ g.save();g.translate(person.x,person.y-person.z);g.rotate(person.rotation);g.scale(scale,scale);
+ g.fillStyle='#3b2420';g.fillRect(-3,-4,6,9);g.fillRect(-6,-2,12,3);g.fillRect(-4,3,3,4);g.fillRect(1,3,3,5);
+ g.fillStyle='#ff5936';g.fillRect(-5,-2,10,2);g.fillRect(-3,-2,6,6);
+ g.fillStyle='#ffcf78';g.fillRect(-3,-2,6,1);g.fillRect(-2,-6,4,4);
+ g.restore();
+}
+function drawCharge(){
+ const ready=run.phase==='ready',done=run.phase==='done',age=run.impact===null?-1:time-run.impact;
+ const release=run.breach===null?0:Math.max(0,1-(time-run.breach)/.32);
+ const punch=age<0?0:Math.max(0,1-age/.25);
+ const zoom=1+clamp((army.y-164)/120,0,1)*.43*Math.min(1,time*1.6)*clamp(((run.breach??time)+.38-time)*2.65,0,1)+punch*.045;
+ g.save();g.translate(600+Math.cos(age*141)*punch*6,400+Math.sin(age*119)*punch*10+release*8*Math.sin(age*87));
+ g.scale(zoom,zoom);g.translate(-600-(army.x-600)*(zoom-1)*1.7,-400);
+ terrain??=fieldTexture();g.drawImage(terrain,0,0);
+ if(ready){
+  g.save();g.translate(army.x,0);g.strokeStyle='#ffe4a8c9';g.lineWidth=3;
+  g.setLineDash([5,9]);g.beginPath();g.moveTo(0,531);g.lineTo(0,425);g.stroke();g.setLineDash([]);
+  for(const base of [413,425]){g.beginPath();g.moveTo(-11,base+9);g.lineTo(0,base);g.lineTo(11,base+9);g.stroke()}
+  g.restore();g.textAlign='center';g.fillStyle='#fff2cd';g.font='bold 23px serif';g.fillText('敌 阵',600,249);
+  g.fillStyle='#e8dbc1';g.font='16px system-ui';g.fillText('480 人',600,275);
+ }
+ for(const person of run.reds){
+  if(person.hit===null){groundUnit(person,false);continue}
+  const elapsed=time-person.hit;
+  g.fillStyle='#231e1a65';g.beginPath();g.ellipse(person.x+2,person.y+3,6,3,0,0,Math.PI*2);g.fill();
+  if(elapsed<.22){
+   g.fillStyle=elapsed<.065?'#fff5c8':'#ffcc70a0';
+   g.fillRect(person.fromX+elapsed*person.dx*.55,person.fromY-140*elapsed,3,7);
+   g.fillRect(person.fromX-elapsed*person.dx*.21,person.fromY-70*elapsed,2,4);
+  }
+  const landed=elapsed-person.duration;
+  if(landed>=person.duration*.25){
+   g.fillStyle='#783e2e';g.fillRect(person.x-5,person.y-2,10,4);g.fillStyle='#cf8a55';g.fillRect(person.x-5,person.y-2,3,3);
+  }
+  if(landed>=0&&landed<.23){g.fillStyle='#ffd99333';g.beginPath();g.arc(person.x,person.y,5+landed*42,0,Math.PI*2);g.fill()}
+ }
+ // 冲击扬尘沿接触位置向两侧散开。
+ for(const p of run.reds){
+  if(p.hit===null)continue;
+  const t=(time-p.hit)/.46;
+  if(t>=1)continue;
+  g.globalAlpha=.24*(1-t);g.fillStyle='#ffdda1';g.beginPath();
+  g.arc(p.fromX+p.dx*.24*t,p.fromY+24*t,4+19*t,0,Math.PI*2);g.fill();
+ }
+ g.globalAlpha=1;
+ if(run.speed>30){
+  g.fillStyle='#d0ecdc44';
+  for(const person of army.soldiers)if(!person.down&&person.id%7===0)g.fillRect(person.x,person.y,1.4,run.speed*.095);
+ }
+ for(const person of army.soldiers){
+  if(!person.down){groundUnit(person,true);continue}
+  const f=Math.min(1,(time-person.fall)/.42);
+  g.save();g.translate(person.x+person.side*24*f,person.y+38*f-72*f*(1-f));g.rotate(person.side*f*3.4);g.translate(-person.x,-person.y);
+  g.fillStyle='#234955';g.fillRect(person.x-6,person.y-2,12,5);
+  g.fillStyle='#8de1eb';g.fillRect(person.x-6,person.y-2,6,4);g.restore();
+ }
+ if(punch){
+  g.save();g.globalAlpha=punch;g.translate(army.x,385);g.scale(1,.48);
+  g.strokeStyle='#fff2b6';g.lineWidth=2+7*punch;g.beginPath();g.arc(0,0,27+135*(1-punch),0,Math.PI*2);g.stroke();g.restore();
+ }
+ for(const person of run.reds)if(person.hit!==null&&time-person.hit<person.duration*1.25)flyingUnit(person);
+ g.restore();
+ if(ready||done){
+  g.textAlign='center';g.fillStyle='#ffedbd';g.font='bold 30px serif';
+  g.fillText(ready?'择  位':done?'凿  穿':'击  飞  '+run.count,600,ready?110:690);
+  g.font='18px system-ui';g.fillStyle='#e4e7d9';
+  if(ready)g.fillText('点选突破位置',600,145);
+  if(done)g.fillText('击飞 '+run.count+' 人  ·  我方损耗 '+run.losses+' 人',600,725);
+ }
+ $('slow').classList.toggle('on',slow);
+ $('charge').textContent=ready?'冲阵':'再冲一次';
+ $('play').disabled=ready||done;
+ $('status').textContent=paused?'已暂停':ready?'整队待命':done?'已穿过敌阵':run.count?'击飞 '+run.count+' 人':'加速冲锋';
+}
+function draw(){
+ $('play').disabled=false;
+ $('mode').textContent=drill?'自由排阵':'锋矢冲阵';
+ $('play').textContent=paused?'继续':'暂停';
+ if(drill){drawCharge();return}
+ g.fillStyle='#4c5943';g.fillRect(0,0,1200,800);g.strokeStyle='#ffffff08';g.lineWidth=1;
+ for(let x=0;x<1200;x+=40){g.beginPath();g.moveTo(x,0);g.lineTo(x,800);g.stroke()}
+ for(let y=0;y<800;y+=40){g.beginPath();g.moveTo(0,y);g.lineTo(1200,y);g.stroke()}
+ let error=0;
+ for(let i=0;i<N;i++){
+ let s=army.soldiers[i],q=target(army,army.slots[i]);error+=Math.hypot(s.x-q.x,s.y-q.y);
+ g.fillStyle='#b8d5bf30';g.fillRect(q.x-1,q.y-1,2,2);
+ g.fillStyle='#10272b80';g.fillRect(s.x-1,s.y,6,6);g.fillStyle='#83d9ef';g.fillRect(s.x-2.5,s.y-2.5,5,5);
+ g.strokeStyle='#e9edc4';g.beginPath();g.moveTo(s.x,s.y);g.lineTo(s.x+Math.cos(army.face)*7,s.y+Math.sin(army.face)*7);g.stroke();
+ }
+ let p=army.goal;if(p){g.strokeStyle='#efd29b';g.setLineDash([5,7]);g.beginPath();g.moveTo(army.x,army.y);g.lineTo(p.x,p.y);g.stroke();g.setLineDash([]);g.strokeRect(p.x-7,p.y-7,14,14)}
+ if(drag){g.strokeStyle='#fce2a3';g.beginPath();g.moveTo(drag.a.x,drag.a.y);g.lineTo(drag.b.x,drag.b.y);g.stroke()}
+ g.fillStyle='#f6dc98';g.beginPath();g.moveTo(army.x+Math.cos(army.face)*18,army.y+Math.sin(army.face)*18);g.lineTo(army.x+Math.cos(army.face+2.5)*10,army.y+Math.sin(army.face+2.5)*10);g.lineTo(army.x+Math.cos(army.face-2.5)*10,army.y+Math.sin(army.face-2.5)*10);g.fill();
+ $('play').textContent=paused?'继续':'暂停';$('score').textContent='一支队伍 · 500人 · '+names[army.type];
+ $('status').textContent=paused?'已暂停':Math.abs(angle(army.want,army.face))>.1?'全队转向':error/N>4?'全队整阵':army.goal?'全队行进':'队形就位';
+ document.querySelectorAll('[data-form]').forEach(b=>b.classList.toggle('on',b.dataset.form===army.type));
+}
+reset();
+function frame(now){
+ let elapsed=last===null||paused?0:clamp((now-last)/1000,0,.1);
+ last=now;
+ if(drill&&run.freeze>0){
+  const held=Math.min(elapsed,run.freeze);
+  run.freeze-=held;elapsed-=held;
+ }
+ const step=drill?STEP:DT;
+ acc+=elapsed*(drill&&slow?.35:1);
+ while(!paused&&acc>=step){
+  acc-=step;tick();
+  if(drill&&run.freeze>0){acc=0;break}
+ }
+ draw();requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script></html>
