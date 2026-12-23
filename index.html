@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>阵 · 锋矢破阵 v0.13</title>
+<title>阵 · 锋矢破阵 v0.13.3</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#101d21;color:#eee4ce;font:15px system-ui}main{max-width:1224px;margin:auto;padding:12px}header,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}h1{font:bold 23px serif;margin:0 auto 0 0}button,select{padding:9px 14px;border:1px solid #51605a;background:#24383b;color:inherit;border-radius:6px;font:inherit;cursor:pointer}.on,#play{background:#edd29a;color:#17272b}button:disabled{opacity:.4}canvas{display:block;width:100%;touch-action:none;border-radius:8px}p{font-size:14px;color:#b8c7c2;line-height:1.6;margin:8px 0}#status{color:#e9c887;min-height:24px}.meter{width:90px;height:6px;background:#344645;display:inline-block;vertical-align:middle}.meter i{display:block;height:100%;background:#dfc474}#score{font-variant-numeric:tabular-nums}label{display:flex;gap:6px;align-items:center}@media(max-width:600px){main{padding:4px}h1{font-size:18px}button,select{padding:6px;font-size:13px}p{font-size:12px}}
 body{background:radial-gradient(ellipse at top,#243131,#101718 76%);min-height:100vh}
@@ -21,73 +21,25 @@ body.drill canvas{aspect-ratio:9/16;object-fit:contain;border-radius:0}
 .drill #score,.drill #status{width:100%;font-size:3.4cqw;order:4;text-align:center}
 .drill #charge{min-width:0;flex:1;font-size:4cqw}.drill p{display:none}
 </style>
-<body class="drill"><main><header><h1>阵 · 锋矢破阵 <small>v0.13</small></h1><span id="score"></span><button id="mode">自由排阵</button><button class="impact" id="brace">常备</button><button id="sound" class="impact">音效：开</button></header>
-<nav class="training"><span>全队阵型</span><button data-form="line">横阵</button><button data-form="crescent">新月阵</button><button data-form="wedge">锋矢阵</button><button id="stop">停止</button><button id="turn">右转90°</button></nav>
-<canvas width="1080" height="1920" aria-label="500人队伍的锋矢冲阵与自由排阵"></canvas>
+<body class="drill"><main><header><h1>阵 · 锋矢破阵 <small>v0.13.3</small></h1><span id="score"></span><button class="impact" id="brace">敌方防守：普通</button></header>
+<canvas width="1080" height="1920" aria-label="500人队伍的锋矢冲阵"></canvas>
 <div id="controls"><div id="status"></div><button id="slow" class="impact">慢放 ×0.35</button><button id="play">暂停</button><button id="reset">重置</button><button id="charge" class="impact">冲阵</button></div>
 <p class="impact">沿红阵上下点选突破口，按「冲阵」出发。空格键可冲阵或再来一次。</p>
-<p class="training">点地面移动整支队伍。拖线指定目的地与朝向。随时切换阵型，暂停可观察队形。</p></main>
+</main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),g=canvas.getContext('2d');
 const N=500,DT=1/40,clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),angle=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
-let army,paused=false,drag=null,time=0,drill=true,run,slow=false,sound=true,audio,last=null,acc=0;
+let army,paused=false,time=0,run,slow=false,last=null,acc=0;
 const STEP=1/80;
-const names={line:'横阵',crescent:'新月阵',wedge:'锋矢阵'};
-function slots(type){
- let out=[];
- if(type==='wedge'){
- for(let row=0;row<25;row++)for(let col=0;col<20;col++){
- let side=col<10?-1:1,k=col<10?9-col:col-10;
- out.push({x:side*(k*8+4+row*4),y:100-row*7.4-k*3});
- }
- }else for(let row=0;row<10;row++)for(let col=0;col<50;col++){
- let x=(col-24.5)*9.5,y=(row-4.5)*9.5;
- if(type==='crescent')y+=65*Math.pow(Math.abs(x)/233,1.6)-24;
- out.push({x,y});
- }
- let cx=out.reduce((a,p)=>a+p.x,0)/N,cy=out.reduce((a,p)=>a+p.y,0)/N;
- return out.map(p=>({x:p.x-cx,y:p.y-cy}));
-}
 function target(a,p){let fx=Math.cos(a.face),fy=Math.sin(a.face);return{x:a.x-fy*p.x+fx*p.y,y:a.y+fx*p.x+fy*p.y}}
 function reset(lane=600){
- if(canvas.width!==(drill?1080:1200)){canvas.width=drill?1080:1200;canvas.height=drill?1920:800;}
- time=0;paused=false;drag=null;last=null;acc=0;
- if(drill){setField(lane);return}
- army={x:600,y:460,face:-Math.PI/2,want:-Math.PI/2,type:'line',goal:null,slots:slots('line')};
- army.soldiers=army.slots.map((p,id)=>({...target(army,p),id,vx:0,vy:0}));
+ time=0;paused=false;last=null;acc=0;
+ setField(lane);
 }
-function reshape(type){army.type=type;army.slots=slots(type)}
-function move(p,heading){army.goal={x:clamp(p.x,280,920),y:clamp(p.y,280,520)};army.want=heading??Math.atan2(army.goal.y-army.y,army.goal.x-army.x)}
-function stop(){army.goal=null}
 function tick(){
  if(paused)return;
- if(drill){advance();return}
- time+=DT;
- let delta=angle(army.want,army.face);
- army.face+=clamp(delta,-.48*DT,.48*DT);
- let lag=0;
- for(let i=0;i<N;i++){let q=target(army,army.slots[i]),s=army.soldiers[i];lag=Math.max(lag,Math.hypot(s.x-q.x,s.y-q.y))}
- if(army.goal&&Math.abs(delta)<.18){
- let dx=army.goal.x-army.x,dy=army.goal.y-army.y,d=Math.hypot(dx,dy);
- let step=Math.min(d,36*clamp(1-(lag-12)/90,0,1)*DT);
- if(d<1)army.goal=null;else{army.x+=dx/d*step;army.y+=dy/d*step}
- }
- // Every soldier has a persistent slot. Local separation resolves crowds during reformation.
- let grid=new Map(),cell=9;
- for(let s of army.soldiers){let key=Math.floor(s.x/cell)+','+Math.floor(s.y/cell);if(!grid.has(key))grid.set(key,[]);grid.get(key).push(s)}
- let next=[];
- for(let i=0;i<N;i++){
- let s=army.soldiers[i],q=target(army,army.slots[i]),dx=q.x-s.x,dy=q.y-s.y,d=Math.hypot(dx,dy);
- let speed=Math.min(64,d*3),vx=d?dx/d*speed:0,vy=d?dy/d*speed:0;
- let cx=Math.floor(s.x/cell),cy=Math.floor(s.y/cell);
- for(let ox=-1;ox<=1;ox++)for(let oy=-1;oy<=1;oy++)for(let v of grid.get((cx+ox)+','+(cy+oy))||[]){
- if(s===v)continue;let x=s.x-v.x,y=s.y-v.y,r=Math.hypot(x,y);
- if(r<7){if(r<.001){x=s.id<v.id?1:-1;y=0;r=1}let k=(7-r)*12/r;vx+=x*k;vy+=y*k}
- }
- next.push({vx,vy});
- }
- army.soldiers.forEach((s,i)=>{let v=next[i],k=Math.min(1,72/Math.max(1,Math.hypot(v.vx,v.vy)));s.vx=v.vx*k;s.vy=v.vy*k;s.x+=s.vx*DT;s.y+=s.vy*DT});
+ advance();
 }
 function assaultSlots(){
  const places=[];
@@ -98,13 +50,13 @@ function assaultSlots(){
  return places;
 }
 let braced=false;
-$('brace').onclick=()=>{if(run.phase==='rush')return;braced=!braced;$('brace').textContent=braced?'坚守':'常备';reset(army.x)};
+$('brace').onclick=()=>{if(run.phase==='rush')return;braced=!braced;$('brace').textContent=braced?'敌方防守：加强':'敌方防守：普通';reset(army.x)};
 function setField(lane){
  $('brace').disabled=false;
  army={x:clamp(lane,440,760),y:650,face:-Math.PI/2,type:'wedge',slots:assaultSlots()};
  const tip=Math.max(...army.slots.map(place=>place.y));
  army.soldiers=army.slots.map((place,id)=>({...target(army,place),id,strain:0,hits:0,down:false,depth:tip-place.y,exited:null}));
- run={phase:'ready',speed:0,count:0,impact:null,freeze:0,lastBeat:-1,breach:null,losses:0,reds:[],passed:0,grid:new Int32Array(16384)};
+ run={phase:'ready',speed:0,count:0,losses:0,reds:[],passed:0,grid:new Int32Array(16384)};
  showStrength();
  for(let col=0;col<60;col++){
   const left=600+(col-29.5)*12;
@@ -121,35 +73,11 @@ function setField(lane){
  }
 }
 function noise(seed){const value=Math.sin(seed*57.37+8)*14653.7;return value-Math.floor(value)}
-function beat(pitch,volume,length){
- if(!audio||!sound)return;
- const tone=audio.createOscillator(),gain=audio.createGain(),start=audio.currentTime;
- tone.type='triangle';tone.frequency.setValueAtTime(pitch,start);
- tone.frequency.exponentialRampToValueAtTime(pitch*.24,start+length);
- gain.gain.setValueAtTime(volume,start);gain.gain.exponentialRampToValueAtTime(.001,start+length);
- tone.connect(gain).connect(audio.destination);tone.start();tone.stop(start+length);
-}
-function thud(){
- if(!audio||!sound)return;
- const clip=audio.createBuffer(1,Math.floor(audio.sampleRate*.32),audio.sampleRate);
- const data=clip.getChannelData(0);
- let low=0;
- for(let i=0;i<data.length;i++){
-  low=.84*low+.16*(noise(i)-.5);
-  data[i]=(low*2+(noise(i+91)-.5)*.25)*Math.exp(-5*i/data.length);
- }
- const source=audio.createBufferSource();
- source.buffer=clip;source.connect(audio.destination);source.start();
-}
-function enableSound(){
- if(sound&&window.AudioContext){audio??=new AudioContext();audio.resume()}
-}
 function showStrength(){
  $('score').textContent='锋矢阵 · 剩余 '+(N-run.losses)+' 人 · 损耗 '+run.losses+' 人';
 }
 function charge(){
- if(!drill)return;
- reset(army.x);$('brace').disabled=true;run.phase='rush';enableSound();beat(250,.22,.31);
+ reset(army.x);$('brace').disabled=true;run.phase='rush';
 }
 
 function collide(a,b){
@@ -164,24 +92,25 @@ function collide(a,b){
  a.vx+=nx*impulse*a.inv;a.vy+=ny*impulse*a.inv;
  b.vx-=nx*impulse*b.inv;b.vy-=ny*impulse*b.inv;
  if(a.blue===b.blue||time>=3.6)return;
- if(run.impact===null){run.impact=time;run.freeze=.06;thud();beat(150,.55,.45)}
  const shock=Math.max(0,impulse-12);a.strain+=shock;b.strain+=shock;
  if(a.strain>=a.balance)fall(a,nx,ny,impulse);
  if(b.strain>=b.balance)fall(b,-nx,-ny,impulse);
 }
 function fall(p,nx,ny,j){
- p.down=true;p.fall=time;p.side=nx<0?-1:1;
- if(p.blue){run.losses++;return}
- run.count++;p.hit=time;p.fromX=p.x;p.fromY=p.y;
- const kick=clamp(j*1.6,30,300);
- p.duration=.33+kick*.0014;p.height=kick*.28;
- p.dx=(p.vx+nx*kick)*p.duration*.74;
- p.dy=(p.vy+ny*kick)*p.duration*.74;
+ p.down=true;p.fall=time;p.hit=time;p.fromX=p.x;p.fromY=p.y;
+ if(p.blue)run.losses++;else run.count++;
+ // 地面阻力消耗剩余速度，不再额外施加击飞冲量。
+ const speed=Math.hypot(p.vx,p.vy);
+ p.slideTime=speed/(1350+speed*speed/87);
+ p.dx=p.vx*p.slideTime/2;p.dy=p.vy*p.slideTime/2;
+ p.duration=.29+.12*Math.min(1,speed/300);
+ p.height=Math.min(10,Math.max(0,j-100)*.055);
+ p.side=Math.sign(p.vx*Math.cos(tilt)-p.vy*Math.sin(tilt))||1;
 }
 function advance(){
  if(run.phase!=='rush')return;
  time+=STEP;
- const before=run.count,lost=run.losses;
+ const lost=run.losses;
  let moving=false;
  const {units,grid}=run;
  for(let sub=0;sub<2&&time<3.6;sub++){
@@ -212,12 +141,11 @@ function advance(){
   speed-=p.vy;if(p.y<290)passed++;
  }
  run.speed=speed/Math.max(1,N-run.losses);run.passed=passed;
- if(passed>=250&&run.breach===null){run.breach=time;beat(330,.3,.4)}
  if(lost!==run.losses)showStrength();
- if(run.count>before&&time-run.lastBeat>.085){run.lastBeat=time;beat(170,.18,.18)}
- for(const p of run.reds)if(p.down){
+ for(const p of units)if(p.down){
   const f=Math.min(1,(time-p.hit)/p.duration);
-  p.x=p.fromX+p.dx*f*(1.5-.5*f);p.y=p.fromY+p.dy*f*(1.5-.5*f);
+  const t=Math.min(1,(time-p.hit)/Math.max(.001,p.slideTime)),travel=t*(2-t);
+  p.x=p.fromX+p.dx*travel;p.y=p.fromY+p.dy*travel;
   p.z=4*p.height*f*(1-f);
   if(f<1)moving=true;
  }
@@ -235,31 +163,20 @@ function lens(){
  zoom:base+ease*(6.25-base)*(1-out)+out*.19};
 }
 function pos(event){
- const rect=canvas.getBoundingClientRect(),scale=drill?rect.width/1080:rect.width/1200;
- if(drill){
+ const rect=canvas.getBoundingClientRect(),scale=rect.width/1080;
   const cam=lens(),u=(event.clientX-rect.left-rect.width/2)/scale/cam.zoom;
   const v=(event.clientY-rect.top-rect.height/2)/scale/cam.zoom/depthScale;
   return {x:cam.x+u*Math.cos(tilt)+v*Math.sin(tilt),y:cam.y-u*Math.sin(tilt)+v*Math.cos(tilt)};
- }
- return{x:600+(event.clientX-rect.left-rect.width/2)/scale,y:(event.clientY-rect.top)*800/rect.height};
 }
 canvas.onpointerdown=event=>{
- if(drill){if(run.phase!=='rush')reset(pos(event).x);return}
- drag={a:pos(event),b:pos(event)};canvas.setPointerCapture(event.pointerId);
+ if(run.phase!=='rush')reset(pos(event).x);
 };
-canvas.onpointermove=e=>{if(drag)drag.b=pos(e)};
-canvas.onpointercancel=()=>drag=null;
-canvas.onpointerup=e=>{if(!drag)return;let p=pos(e),d=Math.hypot(p.x-drag.a.x,p.y-drag.a.y);move(drag.a,d>15?Math.atan2(p.y-drag.a.y,p.x-drag.a.x):undefined);drag=null};
-document.querySelectorAll('[data-form]').forEach(b=>b.onclick=()=>reshape(b.dataset.form));
-$('play').onclick=()=>{paused=!paused;last=null};$('reset').onclick=()=>reset();$('stop').onclick=stop;
-$('mode').onclick=()=>{drill=!drill;document.body.classList.toggle('drill',drill);slow=false;reset()};
+$('play').onclick=()=>{paused=!paused;last=null};$('reset').onclick=()=>reset();
 $('charge').onclick=charge;
 $('slow').onclick=()=>{slow=!slow};
-$('sound').onclick=()=>{sound=!sound;enableSound();$('sound').textContent=sound?'音效：开':'音效：关'};
 window.addEventListener('keydown',event=>{
- if(drill&&event.code==='Space'&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();charge()}
+ if(event.code==='Space'&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();charge()}
 });
-$('turn').onclick=()=>{stop();army.want+=Math.PI/2};
 let terrain;
 function fieldTexture(){
  const tile=document.createElement('canvas');tile.width=1200;tile.height=800;
@@ -312,15 +229,13 @@ function groundUnit(p,blue){
 }
 function flyingUnit(p){
  const f=Math.min(1,(time-p.hit)/p.duration);
- const side=p.dx>0?1:-1;
- figure(p.x,p.y,false,side*(1.57+.35*(noise(p.id)-.5))*(1-(1-f)**2),p.z*.65,Math.sin(f*5),Math.sin(f*Math.PI)*1.6,f);
+ const side=p.side;
+ figure(p.x,p.y,p.blue,side*(1.57+.35*(noise(p.id)-.5))*(1-(1-f)**2),p.z*.65,Math.sin(f*5),Math.sin(f*Math.PI)*1.6,f);
 }
 function drawCharge(){
- const ready=run.phase==='ready',done=run.phase==='done',age=run.impact===null?-1:time-run.impact;
- const release=run.breach===null?0:Math.max(0,1-(time-run.breach)/.32);
- const punch=age<0?0:Math.max(0,1-age/.25);
+ const ready=run.phase==='ready',done=run.phase==='done';
  const cam=lens(),zoom=cam.zoom;view=cam;
- g.save();g.translate(540+Math.cos(age*141)*punch*6,960+Math.sin(age*119)*punch*10+release*8*Math.sin(age*87));
+ g.save();g.translate(540,960);
  g.scale(zoom,zoom*depthScale);g.rotate(tilt);g.translate(-cam.x,-cam.y);
  terrain??=fieldTexture();
  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)g.drawImage(terrain,dx*1200,dy*800);
@@ -330,44 +245,9 @@ function drawCharge(){
   for(const base of [413,425]){g.beginPath();g.moveTo(-11,base+9);g.lineTo(0,base);g.lineTo(11,base+9);g.stroke()}
   g.restore();
  }
- for(const person of run.reds){
-  if(person.hit===null){groundUnit(person,false);continue}
-  const elapsed=time-person.hit;
-  g.fillStyle='#231e1a65';g.beginPath();g.ellipse(person.x+2,person.y+3,6,3,0,0,Math.PI*2);g.fill();
-  if(elapsed<.22){
-   g.fillStyle=elapsed<.065?'#fff5c8':'#ffcc70a0';
-   g.fillRect(person.fromX+elapsed*person.dx*.55,person.fromY-140*elapsed,3,7);
-   g.fillRect(person.fromX-elapsed*person.dx*.21,person.fromY-70*elapsed,2,4);
-  }
-  const landed=elapsed-person.duration;
-  if(landed>=person.duration*.25){
-   flyingUnit(person);
-  }
-  if(landed>=0&&landed<.23){g.fillStyle='#ffd99333';g.beginPath();g.arc(person.x,person.y,5+landed*42,0,Math.PI*2);g.fill()}
- }
- // 冲击扬尘沿接触位置向两侧散开。
- for(const p of run.reds){
-  if(p.hit===null)continue;
-  const t=(time-p.hit)/.46;
-  if(t>=1)continue;
-  g.globalAlpha=.075*(1-t);g.fillStyle='#ffdda1';g.beginPath();
-  g.arc(p.fromX+p.dx*.24*t,p.fromY+24*t,4+19*t,0,Math.PI*2);g.fill();
- }
- g.globalAlpha=1;
- if(run.speed>30){
-  g.fillStyle='#d0ecdc44';
-  for(const person of army.soldiers)if(!person.down&&person.id%7===0)g.fillRect(person.x,person.y,1.4,run.speed*.095);
- }
- for(const person of army.soldiers){
-  if(!person.down){groundUnit(person,true);continue}
-  const f=Math.min(1,(time-person.fall)/.42);
-  figure(person.x+person.side*24*f,person.y+38*f,true,-1.57*f,55*f*(1-f),0,1.5*Math.sin(f*Math.PI),f);
- }
- if(punch){
-  g.save();g.globalAlpha=punch;g.translate(army.x,385);g.scale(1,.48);
-  g.strokeStyle='#fff2b6';g.lineWidth=2+7*punch;g.beginPath();g.arc(0,0,27+135*(1-punch),0,Math.PI*2);g.stroke();g.restore();
- }
- for(const person of run.reds)if(person.hit!==null&&time-person.hit<person.duration*1.25)flyingUnit(person);
+ for(const p of run.units)if(p.down&&time-p.hit>=p.duration)flyingUnit(p);
+ for(const p of run.units)if(!p.down)groundUnit(p,p.blue);
+ for(const p of run.units)if(p.down&&time-p.hit<p.duration)flyingUnit(p);
  g.restore();
  if(ready||done){
   g.save();g.fillStyle="#0a191ee6";g.translate(540,ready?300:1510);g.scale(1.55,1.55);g.translate(-600,ready?-55:-690);g.fillRect(396,ready?10:647,408,100);
@@ -383,40 +263,17 @@ function drawCharge(){
  $('status').textContent=paused?'已暂停':ready?'整队待命':done?'穿过 '+run.passed+' 人':run.count?'击倒 '+run.count+' 人':'加速冲锋';
 }
 function draw(){
- $('play').disabled=false;
- $('mode').textContent=drill?'自由排阵':'锋矢冲阵';
  $('play').textContent=paused?'继续':'暂停';
- if(drill){drawCharge();return}
- g.fillStyle='#4c5943';g.fillRect(0,0,1200,800);g.strokeStyle='#ffffff08';g.lineWidth=1;
- for(let x=0;x<1200;x+=40){g.beginPath();g.moveTo(x,0);g.lineTo(x,800);g.stroke()}
- for(let y=0;y<800;y+=40){g.beginPath();g.moveTo(0,y);g.lineTo(1200,y);g.stroke()}
- let error=0;
- for(let i=0;i<N;i++){
- let s=army.soldiers[i],q=target(army,army.slots[i]);error+=Math.hypot(s.x-q.x,s.y-q.y);
- g.fillStyle='#b8d5bf30';g.fillRect(q.x-1,q.y-1,2,2);
- g.fillStyle='#10272b80';g.fillRect(s.x-1,s.y,6,6);g.fillStyle='#83d9ef';g.fillRect(s.x-2.5,s.y-2.5,5,5);
- g.strokeStyle='#e9edc4';g.beginPath();g.moveTo(s.x,s.y);g.lineTo(s.x+Math.cos(army.face)*7,s.y+Math.sin(army.face)*7);g.stroke();
- }
- let p=army.goal;if(p){g.strokeStyle='#efd29b';g.setLineDash([5,7]);g.beginPath();g.moveTo(army.x,army.y);g.lineTo(p.x,p.y);g.stroke();g.setLineDash([]);g.strokeRect(p.x-7,p.y-7,14,14)}
- if(drag){g.strokeStyle='#fce2a3';g.beginPath();g.moveTo(drag.a.x,drag.a.y);g.lineTo(drag.b.x,drag.b.y);g.stroke()}
- g.fillStyle='#f6dc98';g.beginPath();g.moveTo(army.x+Math.cos(army.face)*18,army.y+Math.sin(army.face)*18);g.lineTo(army.x+Math.cos(army.face+2.5)*10,army.y+Math.sin(army.face+2.5)*10);g.lineTo(army.x+Math.cos(army.face-2.5)*10,army.y+Math.sin(army.face-2.5)*10);g.fill();
- $('play').textContent=paused?'继续':'暂停';$('score').textContent='一支队伍 · 500人 · '+names[army.type];
- $('status').textContent=paused?'已暂停':Math.abs(angle(army.want,army.face))>.1?'全队转向':error/N>4?'全队整阵':army.goal?'全队行进':'队形就位';
- document.querySelectorAll('[data-form]').forEach(b=>b.classList.toggle('on',b.dataset.form===army.type));
+ drawCharge();
 }
 reset();
 function frame(now){
  let elapsed=last===null||paused?0:clamp((now-last)/1000,0,.1);
  last=now;
- if(drill&&run.freeze>0){
-  const held=Math.min(elapsed,run.freeze);
-  run.freeze-=held;elapsed-=held;
- }
- const step=drill?STEP:DT;
- acc+=elapsed*(drill?(slow?.35:time>.65&&time<1.95?.54:1):1);
+ const step=STEP;
+ acc+=elapsed*(slow?.35:1);
  while(!paused&&acc>=step){
   acc-=step;tick();
-  if(drill&&run.freeze>0){acc=0;break}
  }
  draw();requestAnimationFrame(frame);
 }

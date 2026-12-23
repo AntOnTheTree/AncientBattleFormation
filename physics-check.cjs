@@ -22,14 +22,21 @@ for(const lane of [440,600,760])for(const mode of [false,true]){
  assert.equal(run.count,run.reds.filter(p=>p.down&&p.z===0).length);
  assert.equal(run.losses,army.soldiers.filter(p=>p.down).length);
  assert.equal(run.passed>=250,!mode);
+ if(run.units.some(p=>p.slideTime!==undefined)){
+  for(const p of run.units)if(p.down){
+   assert(Math.hypot(p.x-p.fromX,p.y-p.fromY)<=43.501);
+   assert(p.dx*p.vx+p.dy*p.vy>=0&&p.z===0);
+  }
+ }
  const score=[run.count,run.losses,run.passed].join('/');
  if(result)assert.equal(score,result);result=score;
  }
  console.log(lane,mode,result)
 }
 $('reset').onclick();assert(!run.losses&&!run.count);
-$('mode').onclick();draw();assert(!drill&&army.soldiers.length===500);$('mode').onclick();draw();assert(drill&&canvas.width===1080);
+if(page.includes('id="mode"')){$('mode').onclick();draw();assert(!drill&&army.soldiers.length===500);$('mode').onclick();draw();assert(drill&&canvas.width===1080);}else{draw();assert(!page.includes('自由排阵'));assert.equal($('brace').textContent,'敌方防守：加强')}
 console.log('PASS');
-`,{console,document,assert,baseline,window:{addEventListener:noop},requestAnimationFrame:noop});
+`,{page,console,document,assert,baseline,window:{addEventListener:noop},requestAnimationFrame:noop});
+
 
 
