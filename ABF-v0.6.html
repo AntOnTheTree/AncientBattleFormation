@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阵 · 五百人成阵 v0.6</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101d21;color:#eee4ce;font:15px system-ui}main{max-width:1224px;margin:auto;padding:12px}header,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}h1{font:bold 23px serif;margin:0 auto 0 0}button,select{padding:9px 14px;border:1px solid #51605a;background:#24383b;color:inherit;border-radius:6px;font:inherit;cursor:pointer}.on,#play{background:#edd29a;color:#17272b}button:disabled{opacity:.4}canvas{display:block;width:100%;touch-action:none;border-radius:8px}p{font-size:14px;color:#b8c7c2;line-height:1.6;margin:8px 0}#status{color:#e9c887;min-height:24px}.meter{width:90px;height:6px;background:#344645;display:inline-block;vertical-align:middle}.meter i{display:block;height:100%;background:#dfc474}#score{font-variant-numeric:tabular-nums}label{display:flex;gap:6px;align-items:center}@media(max-width:600px){main{padding:4px}h1{font-size:18px}button,select{padding:6px;font-size:13px}p{font-size:12px}}
+</style>
+<main><header><h1>阵 · 单队基础 <small>v0.6</small></h1><span id="score">500人</span><button id="play">暂停</button><button id="reset">重置</button></header>
+<nav><span>全队阵型</span><button data-form="line">横阵</button><button data-form="crescent">新月阵</button><button data-form="wedge">锋矢阵</button><button id="stop">停止</button><button id="turn">右转90°</button></nav>
+<canvas width="1200" height="800" aria-label="一支500人队伍的排阵与行进"></canvas>
+<p>点地面移动整支队伍。拖出一条线指定目的地与朝向。随时切换阵型，士兵会重新排列。暂停可观察队形。</p><div id="status"></div></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),g=canvas.getContext('2d');
+const N=500,DT=1/40,clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),angle=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+let army,paused=false,drag=null,time=0;
+const names={line:'横阵',crescent:'新月阵',wedge:'锋矢阵'};
+function slots(type){
+ let out=[];
+ if(type==='wedge'){
+ for(let row=0;row<25;row++)for(let col=0;col<20;col++){
+ let side=col<10?-1:1,k=col<10?9-col:col-10;
+ out.push({x:side*(k*8+4+row*4),y:100-row*7.4-k*3});
+ }
+ }else for(let row=0;row<10;row++)for(let col=0;col<50;col++){
+ let x=(col-24.5)*9.5,y=(row-4.5)*9.5;
+ if(type==='crescent')y+=65*Math.pow(Math.abs(x)/233,1.6)-24;
+ out.push({x,y});
+ }
+ let cx=out.reduce((a,p)=>a+p.x,0)/N,cy=out.reduce((a,p)=>a+p.y,0)/N;
+ return out.map(p=>({x:p.x-cx,y:p.y-cy}));
+}
+function target(a,p){let fx=Math.cos(a.face),fy=Math.sin(a.face);return{x:a.x-fy*p.x+fx*p.y,y:a.y+fx*p.x+fy*p.y}}
+function reset(){
+ time=0;paused=false;drag=null;
+ army={x:600,y:460,face:-Math.PI/2,want:-Math.PI/2,type:'line',goal:null,slots:slots('line')};
+ army.soldiers=army.slots.map((p,id)=>({...target(army,p),id,vx:0,vy:0}));
+}
+function reshape(type){army.type=type;army.slots=slots(type)}
+function move(p,heading){army.goal={x:clamp(p.x,280,920),y:clamp(p.y,280,520)};army.want=heading??Math.atan2(army.goal.y-army.y,army.goal.x-army.x)}
+function stop(){army.goal=null}
+function tick(){
+ if(paused)return;
+ time+=DT;
+ let delta=angle(army.want,army.face);
+ army.face+=clamp(delta,-.48*DT,.48*DT);
+ let lag=0;
+ for(let i=0;i<N;i++){let q=target(army,army.slots[i]),s=army.soldiers[i];lag=Math.max(lag,Math.hypot(s.x-q.x,s.y-q.y))}
+ if(army.goal&&Math.abs(delta)<.18){
+ let dx=army.goal.x-army.x,dy=army.goal.y-army.y,d=Math.hypot(dx,dy);
+ let step=Math.min(d,36*clamp(1-(lag-12)/90,0,1)*DT);
+ if(d<1)army.goal=null;else{army.x+=dx/d*step;army.y+=dy/d*step}
+ }
+ // Every soldier has a persistent slot. Local separation resolves crowds during reformation.
+ let grid=new Map(),cell=9;
+ for(let s of army.soldiers){let key=Math.floor(s.x/cell)+','+Math.floor(s.y/cell);if(!grid.has(key))grid.set(key,[]);grid.get(key).push(s)}
+ let next=[];
+ for(let i=0;i<N;i++){
+ let s=army.soldiers[i],q=target(army,army.slots[i]),dx=q.x-s.x,dy=q.y-s.y,d=Math.hypot(dx,dy);
+ let speed=Math.min(64,d*3),vx=d?dx/d*speed:0,vy=d?dy/d*speed:0;
+ let cx=Math.floor(s.x/cell),cy=Math.floor(s.y/cell);
+ for(let ox=-1;ox<=1;ox++)for(let oy=-1;oy<=1;oy++)for(let v of grid.get((cx+ox)+','+(cy+oy))||[]){
+ if(s===v)continue;let x=s.x-v.x,y=s.y-v.y,r=Math.hypot(x,y);
+ if(r<7){if(r<.001){x=s.id<v.id?1:-1;y=0;r=1}let k=(7-r)*12/r;vx+=x*k;vy+=y*k}
+ }
+ next.push({vx,vy});
+ }
+ army.soldiers.forEach((s,i)=>{let v=next[i],k=Math.min(1,72/Math.max(1,Math.hypot(v.vx,v.vy)));s.vx=v.vx*k;s.vy=v.vy*k;s.x+=s.vx*DT;s.y+=s.vy*DT});
+}
+function pos(e){let r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*1200/r.width,y:(e.clientY-r.top)*800/r.height}}
+canvas.onpointerdown=e=>{drag={a:pos(e),b:pos(e)};canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{if(drag)drag.b=pos(e)};
+canvas.onpointercancel=()=>drag=null;
+canvas.onpointerup=e=>{if(!drag)return;let p=pos(e),d=Math.hypot(p.x-drag.a.x,p.y-drag.a.y);move(drag.a,d>15?Math.atan2(p.y-drag.a.y,p.x-drag.a.x):undefined);drag=null};
+document.querySelectorAll('[data-form]').forEach(b=>b.onclick=()=>reshape(b.dataset.form));
+$('play').onclick=()=>paused=!paused;$('reset').onclick=reset;$('stop').onclick=stop;
+$('turn').onclick=()=>{stop();army.want+=Math.PI/2};
+function draw(){
+ g.fillStyle='#4c5943';g.fillRect(0,0,1200,800);g.strokeStyle='#ffffff08';g.lineWidth=1;
+ for(let x=0;x<1200;x+=40){g.beginPath();g.moveTo(x,0);g.lineTo(x,800);g.stroke()}
+ for(let y=0;y<800;y+=40){g.beginPath();g.moveTo(0,y);g.lineTo(1200,y);g.stroke()}
+ let error=0;
+ for(let i=0;i<N;i++){
+ let s=army.soldiers[i],q=target(army,army.slots[i]);error+=Math.hypot(s.x-q.x,s.y-q.y);
+ g.fillStyle='#b8d5bf30';g.fillRect(q.x-1,q.y-1,2,2);
+ g.fillStyle='#10272b80';g.fillRect(s.x-1,s.y,6,6);g.fillStyle='#83d9ef';g.fillRect(s.x-2.5,s.y-2.5,5,5);
+ g.strokeStyle='#e9edc4';g.beginPath();g.moveTo(s.x,s.y);g.lineTo(s.x+Math.cos(army.face)*7,s.y+Math.sin(army.face)*7);g.stroke();
+ }
+ let p=army.goal;if(p){g.strokeStyle='#efd29b';g.setLineDash([5,7]);g.beginPath();g.moveTo(army.x,army.y);g.lineTo(p.x,p.y);g.stroke();g.setLineDash([]);g.strokeRect(p.x-7,p.y-7,14,14)}
+ if(drag){g.strokeStyle='#fce2a3';g.beginPath();g.moveTo(drag.a.x,drag.a.y);g.lineTo(drag.b.x,drag.b.y);g.stroke()}
+ g.fillStyle='#f6dc98';g.beginPath();g.moveTo(army.x+Math.cos(army.face)*18,army.y+Math.sin(army.face)*18);g.lineTo(army.x+Math.cos(army.face+2.5)*10,army.y+Math.sin(army.face+2.5)*10);g.lineTo(army.x+Math.cos(army.face-2.5)*10,army.y+Math.sin(army.face-2.5)*10);g.fill();
+ $('play').textContent=paused?'继续':'暂停';$('score').textContent='一支队伍 · 500人 · '+names[army.type];
+ $('status').textContent=paused?'已暂停':Math.abs(angle(army.want,army.face))>.1?'全队转向':error/N>4?'全队整阵':army.goal?'全队行进':'队形就位';
+ document.querySelectorAll('[data-form]').forEach(b=>b.classList.toggle('on',b.dataset.form===army.type));
+}
+reset();let last=null,acc=0;
+function frame(now){if(last!==null&&!paused)acc+=Math.min(.1,(now-last)/1000);last=now;while(acc>=DT){tick();acc-=DT}draw();requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+</script></html>

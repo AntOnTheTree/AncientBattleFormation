@@ -1,0 +1,238 @@
+<!doctype html><html lang="zh"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>阵 04 · 冲阵</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1120px;background:#101d21;color:#eee6cf;font:15px system-ui;padding:12px}header,nav{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:9px 0}strong{font:bold 23px serif;margin-right:auto}small,#msg{color:#e9c887}button{background:#213338;color:inherit;border:1px solid #485958;border-radius:6px;padding:9px 13px;font:inherit;cursor:pointer}button.on,#play{background:#efd298;color:#17272a}button:disabled{opacity:.45}canvas{width:100%;display:block;touch-action:none;border-radius:10px}p{font-size:14px;color:#bdccc8;margin:8px 0}#score{font-weight:bold} @media(max-width:700px){body{padding:4px;font-size:12px}button{padding:6px}strong{font-size:16px}p{font-size:12px}}
+</style>
+<header><strong>阵 · 冲阵 <small>v0.4</small></strong><span id="score"></span><button id="play">开战</button><button id="speed">1×</button><button id="reset">重布</button></header>
+<canvas width=1200 height=660></canvas>
+<nav id="bar"><button>横阵</button><button>偃月</button><button>锋矢</button>　<button>全军</button><button>左翼</button><button>中军</button><button>右翼</button><button>预备队</button>　<button>推进</button><button>驻守</button></nav>
+<p>蓝方执旗。点旗选一队，或用下方按钮选多队。点地移动，横拖画出新阵线，战中到位后驻守。战中可暂停下令。金条为士气。尖角为朝向，土色条为队形完整度。驻守能稳阵，转进与侧后冲击会改变碰撞结果。</p>
+<div id="msg"></div>
+<script>
+const $=id=>document.getElementById(id),c=document.querySelector('canvas'),g=c.getContext('2d'),btn=[...$('bar').children],clamp=(n,a,b)=>Math.max(a,Math.min(n,b)),D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
+let dust=[],contacts=[],units,selected,phase,t,rate=1,form,drag,end,called,group,events=[],waves=[]
+const angleDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b))
+function event(text,x,y,color='#ffde92'){events.unshift(Math.floor(t)+'秒 '+text);events=events.slice(0,5);if(x!==undefined)waves.push({x,y,text,color,at:t});note(events.join('　 /　 '))}
+const note=s=>$('msg').textContent=s
+function pick(k){
+ group=k;selected=units.filter(u=>!u.red&&u.m>0&&(k===3||k===4&&u.i<2||k===5&&[2,3].includes(u.i)||k===6&&[4,5].includes(u.i)||k===7&&u.i>=6))
+}
+function init(f){
+ form=f;t=0;phase=0;drag=null;called=false;end='';units=[];events=[];waves=[];dust=[];contacts=[]
+ for(let red of [true,false])for(let i=0;i<8;i++){
+ let reserve=i>=6,x=reserve?510+(i-6)*180:175+i*170,h=Math.min(i,5-i)
+ let y=reserve?597:[471,380+53*h,530-67*h][red?2:f]
+ units.push({red,i,x,y:red?660-y:y,hp:60,m:100,mode:reserve?'hold':'go',aim:null,hit:false,lean:0,walk:0,face:red?Math.PI/2:-Math.PI/2,cohesion:1,charge:0,impact:false,flank:false,shockAt:-100,vx:0,vy:0,disorder:0,bend:0,brace:0,engagedAt:-100,locked:null,shockX:0,shockY:0,breaking:false})
+ }
+ units.forEach(u=>{u.soldiers=Array.from({length:60},(_,j)=>({x:u.x+(j%10-4.5)*9,y:u.y+(Math.floor(j/10)-2.5)*9,vx:0,vy:0}))});pick(5);note('双方各 480 人 · 方阵持续加速，驻守蓄力抵抗冲击 · 溃退者散开让出缺口')
+}
+function command(mode,points){
+ if(phase===3)return
+ selected.forEach((u,i)=>{if(u.m>0){u.mode=mode;u.aim=points?.[i]||null;u.onArrival='hold';u.locked=null}})
+}
+const total=r=>units.reduce((n,u)=>n+(u.red===r&&u.m>0?Math.ceil(u.hp):0),0)
+// Oriented formation footprints. Contacts resolve along their separating axis.
+function axes(u){return [{x:Math.cos(u.face),y:Math.sin(u.face)},{x:-Math.sin(u.face),y:Math.cos(u.face)}]}
+function extent(u,axis){let [f,r]=axes(u);return Math.abs(f.x*axis.x+f.y*axis.y)*28+Math.abs(r.x*axis.x+r.y*axis.y)*48}
+function collision(u,v){
+ let best=1e9,n=null
+ for(let axis of [...axes(u),...axes(v)]){
+ let delta=(v.x-u.x)*axis.x+(v.y-u.y)*axis.y,overlap=extent(u,axis)+extent(v,axis)-Math.abs(delta)
+ if(overlap<0)return null
+ if(overlap<best){best=overlap;n={x:axis.x*(delta<0?-1:1),y:axis.y*(delta<0?-1:1)}}
+ }
+ return {...n,depth:best}
+}
+function tick(){
+ if(phase!==1)return
+ const dt=.05;t+=dt
+ let live=units.filter(u=>u.m>0)
+ if(!called&&(t>22||live.some(u=>u.red&&u.m<65))){
+ called=true;live.filter(u=>u.red&&u.i>=6).forEach(u=>u.mode='go')
+ event('红军预备队投入')
+ }
+ for(let u of live){
+ let enemies=live.filter(v=>v.red!==u.red).sort((a,b)=>D(u,a)-D(u,b))
+ let target=enemies.find(v=>v===u.locked)||enemies[0]
+ let p=u.aim
+ u.hit=false;u.flank=false;u.pressure=0;u.damage=0;u.shockX*=.84;u.shockY*=.84
+ if(u.mode==='go'&&target){
+ // Before contact keep a lane. After contact pursue a single opponent rather than orbiting.
+ let lane=enemies.find(v=>Math.abs(v.x-u.x)<90)
+ target=u.locked?.m>0?u.locked:lane||target
+ p=target
+ }
+ let d=p?D(p,u):0
+ if(u.aim&&d<10){u.aim=null;u.mode='hold';p=null;d=0}
+ let desired=p?Math.atan2(p.y-u.y,p.x-u.x):u.face
+ let fighting=t-u.engagedAt<.5
+ let turn=clamp(angleDiff(desired,u.face),-dt*(fighting?.1:.85),dt*(fighting?.1:.85))
+ u.face=angleDiff(u.face+turn,0)
+ u.brace=clamp(u.brace+(u.mode==='hold'?.4:-1)*dt,0,1)
+ u.disorder=clamp(u.disorder-(fighting?.025:.13)*dt,0,1)
+ let max=u.i>=6?58:43,move=p&&d>9
+ let speed=move?max*Math.max(0,Math.cos(angleDiff(desired,u.face)))*(1-u.disorder*.65):0
+ let tx=Math.cos(u.face)*speed,ty=Math.sin(u.face)*speed
+ let accel=move?1.05:3
+ u.vx+=(tx-u.vx)*accel*dt;u.vy+=(ty-u.vy)*accel*dt
+ u.charge=clamp(Math.hypot(u.vx,u.vy)/max,0,1)
+ }
+ contacts=[]
+ for(let i=0;i<live.length;i++)for(let j=i+1;j<live.length;j++){
+ let u=live[i],v=live[j],n=collision(u,v)
+ if(!n)continue
+ let enemy=u.red!==v.red
+ if(!enemy){
+ let fix=Math.min(4,n.depth*.3)
+ u.x-=n.x*fix;u.y-=n.y*fix;v.x+=n.x*fix;v.y+=n.y*fix
+ continue
+ }
+ let incoming=Math.max(0,(u.vx-v.vx)*n.x+(u.vy-v.vy)*n.y)
+ let fresh=t-u.engagedAt>.65||t-v.engagedAt>.65
+ u.hit=v.hit=true;u.locked=v;v.locked=u
+ let uf=axes(u)[0],vf=axes(v)[0]
+ let frontU=uf.x*n.x+uf.y*n.y,frontV=-(vf.x*n.x+vf.y*n.y)
+ u.flank||=frontU<.4;v.flank||=frontV<.4
+ let massU=(.5+u.hp/60)*(1-u.disorder*.65)*(1+u.brace*(frontU>.65?1.7:.1))
+ let massV=(.5+v.hp/60)*(1-v.disorder*.65)*(1+v.brace*(frontV>.65?1.7:.1))
+ // Stronger moving formation can displace an unbraced or disordered line.
+ let normalU=u.vx*n.x+u.vy*n.y,normalV=v.vx*n.x+v.vy*n.y
+ let shared=(normalU*massU+normalV*massV)/(massU+massV)
+ u.vx+=(shared-normalU)*n.x;u.vy+=(shared-normalU)*n.y
+ v.vx+=(shared-normalV)*n.x;v.vy+=(shared-normalV)*n.y
+ let depth=n.depth+.3
+ u.x-=n.x*depth*massV/(massU+massV);u.y-=n.y*depth*massV/(massU+massV)
+ v.x+=n.x*depth*massU/(massU+massV);v.y+=n.y*depth*massU/(massU+massV)
+ function receive(def,att,front,mass,other,sign){
+ let flank=front<.4,impact=fresh?incoming/43:0
+ let shock=impact*other/mass*(flank?1.4:.8)
+ def.disorder=clamp(def.disorder+shock*.24,0,1)
+ def.m-=shock*12;def.hp=Math.max(0,def.hp-shock*2)
+ def.shockX+=n.x*sign*shock*15;def.shockY+=n.y*sign*shock*15
+ let sustained=(.4+att.hp/60)*(flank?2:1)*(1+def.disorder)
+ def.pressure+=sustained*1.5;def.damage+=sustained*.65
+ }
+ receive(u,v,frontU,massU,massV,-1);receive(v,u,frontV,massV,massU,1)
+ if(fresh&&incoming>24){
+ let x=(u.x+v.x)/2,y=(u.y+v.y)/2
+ contacts.push({x,y,strength:incoming})
+ dust.push({x,y,at:t,power:incoming/40})
+ event(incoming>55?'两军冲撞':'冲击阵线')
+ }
+ u.engagedAt=v.engagedAt=t
+ }
+ let routed=[]
+ for(let u of live){
+ u.x=clamp(u.x+u.vx*dt,55,1145);u.y=clamp(u.y+u.vy*dt,42,618)
+ u.walk+=Math.hypot(u.vx,u.vy)*dt
+ u.m-=u.pressure*dt;u.hp=Math.max(0,u.hp-u.damage*dt)
+ if(!u.hp)u.m=0
+ if(u.m<=0){routed.push(u);u.breaking=true;u.vx=Math.cos(u.face)*-45;u.vy=Math.sin(u.face)*-45}
+ }
+ for(let u of routed){
+ event((u.red?'红':'蓝')+(u.i+1)+'队阵线崩溃',u.x,u.y,u.red?'#ffbd8a':'#95e9ff')
+ for(let w of live)if(w!==u&&w.red===u.red&&w.m>0&&D(w,u)<185&&t-w.shockAt>4){
+ w.m-=7*(1-D(w,u)/230);w.shockAt=t
+ }
+ }
+ for(let u of units){
+ if(u.m<=0){u.x+=u.vx*dt;u.y+=u.vy*dt}
+ let f=axes(u)[0],r=axes(u)[1]
+ for(let j=0;j<u.soldiers.length;j++){
+ let z=u.soldiers[j],row=Math.floor(j/10),col=j%10-4.5
+ let scatter=u.m<=0?Math.sin(j*7.1)*60:u.disorder*Math.sin(j*13.7)*20
+ let bow=u.hit?Math.cos(col*.3)*u.disorder*22:0
+ let x=u.x+r.x*(col*9+scatter)+f.x*((row-2.5)*9+bow)+u.shockX
+ let y=u.y+r.y*(col*9+scatter)+f.y*((row-2.5)*9+bow)+u.shockY
+ if(u.m<=0){x+=Math.sin(j*3.7)*30;y+=Math.cos(j*4.3)*30}
+ z.vx+=(x-z.x)*22*dt;z.vy+=(y-z.y)*22*dt
+ z.vx*=.67;z.vy*=.67;z.x+=z.vx*dt;z.y+=z.vy*dt
+ }
+ }
+ dust=dust.filter(d=>t-d.at<2)
+ waves=waves.filter(w=>t-w.at<2)
+ let a=total(false),b=total(true)
+ if(!a||!b||t>=180){phase=3;end=a===b?'平局':a>b?'蓝方胜':'红方胜';drag=null;note('在阵人数 蓝 '+a+' / 红 '+b+' · '+Math.floor(t)+'秒 ｜ '+events.join(' / '))}
+}
+function pos(e){let b=c.getBoundingClientRect();return {x:(e.clientX-b.left)*1200/b.width,y:(e.clientY-b.top)*660/b.height}}
+function targets(){
+ let a=drag.a,b=drag.b,n=selected.length
+ if(!n)return []
+ if(drag.u)return [{x:clamp(b.x,60,1140),y:clamp(b.y,phase?48:380,612)}]
+ let line=D(a,b)>24,dx=line?Math.abs(a.x-b.x):0,dy=line?(a.x>b.x?a.y-b.y:b.y-a.y):0
+ let span=Math.min(1080,Math.max(dx,(n-1)*113)),start=clamp((a.x+b.x-span)/2,60,1140-span)
+ return selected.map((u,i)=>({x:start+span*(n===1?.5:i/(n-1)),y:clamp((a.y+b.y)/2+dy*(n===1?0:i/(n-1)-.5),phase?48:380,612)}))
+}
+c.onpointerdown=e=>{
+ if(phase===3||drag)return
+ let a=pos(e),u=units.find(w=>!w.red&&w.m>0&&D(w,a)<58)
+ if(u){selected=[u];group=-1}
+ else selected=selected.filter(w=>w.m>0).sort((a,b)=>a.x-b.x)
+ drag={a,b:a,u};c.setPointerCapture(e.pointerId)
+}
+c.onpointermove=e=>{if(drag)drag.b=pos(e)}
+c.onpointercancel=()=>drag=null
+c.onpointerup=e=>{
+ if(!drag)return
+ drag.b=pos(e)
+ if(!drag.u||D(drag.a,drag.b)>12){
+ let pts=targets()
+ if(!phase){
+ if(pts.some(p=>units.some(u=>!u.red&&!selected.includes(u)&&D(p,u)<108)))note('布阵区域重叠，请移到空地')
+ else selected.forEach((u,i)=>Object.assign(u,pts[i]))
+ }else command('move',pts)
+ }
+ drag=null
+}
+btn.forEach((b,i)=>b.onclick=()=>i<3?init(i):i<8?pick(i):command(i===8?'go':'hold'))
+$('play').onclick=()=>{if(phase===3)init(form);else phase=phase===1?2:1}
+$('speed').onclick=()=>{rate=rate===4?1:rate*2;$('speed').textContent=rate+'×'}
+$('reset').onclick=()=>init(form)
+let bg=document.createElement('canvas');bg.width=1200;bg.height=660
+let h=bg.getContext('2d'),grad=h.createRadialGradient(600,330,50,600,330,670)
+grad.addColorStop(0,'#847e53');grad.addColorStop(1,'#364e40');h.fillStyle=grad;h.fillRect(0,0,1200,660)
+for(let j=0;j<22000;j++){h.fillStyle=j%2?'#ffedad14':'#15281d18';h.fillRect(Math.random()*1200,Math.random()*660,Math.random()*9,2)}
+for(let j=0;j<480;j++){
+ let x=Math.random()*1200,y=Math.random()*660
+ if(Math.min(x,1200-x)>35+28*Math.sin(y/60))continue
+ h.beginPath();h.arc(x,y,6+Math.random()*10,0,7);h.fillStyle=j%2?'#253c31':'#364d36';h.fill()
+}
+function line(a,b){g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.strokeStyle='#ffe4a0';g.setLineDash([6,5]);g.stroke();g.setLineDash([])}
+function draw(){
+ g.drawImage(bg,0,0);g.textAlign='center';g.lineWidth=2
+ if(!phase)line({x:0,y:330},{x:1200,y:330})
+ for(let u of units){
+ if(u.aim&&u.m>0)line(u,u.aim)
+ g.save();g.translate(u.x,u.y);g.globalAlpha=u.m>0?1:.35
+ let color=u.red?'#ff9474':'#77d9ff',sign=1
+ if(selected.includes(u)&&u.m>0){g.strokeStyle='#ffe299';g.beginPath();g.ellipse(0,4,58,37,0,0,7);g.stroke()}
+ g.save();g.rotate(u.face-Math.PI/2)
+ g.strokeStyle=u.flank?'#ffb05e':color;g.globalAlpha=u.m>0?.4:.1
+ g.strokeRect(-48,-28,96,56);g.globalAlpha=1
+ g.fillStyle='#ffe7a7';g.beginPath();g.moveTo(0,43);g.lineTo(-6,33);g.lineTo(6,33);g.fill()
+ g.restore()
+ for(let j=0;j<Math.ceil(u.hp);j++){
+ let z=u.soldiers[j],x=z.x-u.x,y=z.y-u.y
+ g.fillStyle='#13212a99';g.fillRect(x-2,y,7,7)
+ g.fillStyle=color;g.fillRect(x-2,y-3,5,7)
+ g.strokeStyle='#ffedc9';g.lineWidth=1;g.beginPath();g.moveTo(x,y);g.lineTo(x+Math.cos(u.face)*8,y+Math.sin(u.face)*8);g.stroke()
+ }
+ if(u.m>0){g.fillStyle='#e6cea0';g.fillRect(-47,-20,94*(1-u.disorder),2)}
+ g.fillStyle=u.red?'#772e2b':'#153f61';g.fillRect(-47,-47,94,22)
+ g.fillStyle='white';g.font='bold 15px system-ui';g.fillText((u.i+1)+(u.i>=6?'备':'队')+' '+Math.ceil(u.hp)+(u.mode==='hold'?' 守':u.aim?' 移':' 进'),0,-31)
+ g.fillStyle='#f2c976';g.fillRect(-47,-25,94*Math.max(0,u.m)/100,3)
+ g.restore()
+ }
+ for(let d of dust){let age=t-d.at;g.globalAlpha=(1-age/2)*.6;for(let k=0;k<18;k++){let angle=k*2.4;g.fillStyle=k%2?'#fbe3a8':'#fff4cb';g.beginPath();g.arc(d.x+Math.cos(angle)*age*65,d.y+Math.sin(angle)*age*35,3+age*8,0,7);g.fill()}g.globalAlpha=1}
+ for(let w of waves){let age=t-w.at;g.globalAlpha=1-age/2.5;g.strokeStyle=w.color;g.beginPath();g.arc(w.x,w.y,20+age*45,0,7);g.stroke();g.fillStyle=w.color;g.font='bold 18px system-ui';g.fillText(w.text,w.x,w.y-60-age*12);g.globalAlpha=1}
+ if(drag){line(drag.a,drag.b);for(let p of targets()){g.strokeStyle='#ffde92';g.strokeRect(p.x-49,p.y-30,98,60)}}
+ if(end||phase===2){g.fillStyle='#102325ed';g.fillRect(456,301,288,58);g.fillStyle='#ffdf99';g.font='bold 25px system-ui';g.fillText(end||'暂停 · 可下令',600,339)}
+ $('score').textContent='蓝 '+total(false)+'　'+Math.floor(t)+'s　红 '+total(true)
+ $('play').textContent=['开战','暂停','继续','再来'][phase]
+ btn.forEach((b,i)=>{b.disabled=i<3?phase!==0:phase===3;b.classList.toggle('on',i===form||i===group)})
+}
+init(1)
+let last=0,acc=0
+function frame(now){acc+=Math.min(.1,(now-last)/1000)*rate;last=now;while(acc>=.05){tick();acc-=.05}draw();requestAnimationFrame(frame)}
+requestAnimationFrame(frame)
+</script></html>

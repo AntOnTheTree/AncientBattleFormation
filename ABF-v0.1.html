@@ -1,0 +1,123 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阵 · 河谷会战</title>
+<style>
+body{margin:0;background:#101e22;color:#efe5c7;font:15px system-ui}main{max-width:1060px;margin:auto;padding:1vw}header,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0}b{font: bold 22px serif;margin-right:auto}button{font:inherit;color:inherit;background:#22363a;border:1px solid #50605b;padding:9px 13px;border-radius:6px;cursor:pointer}button:hover,.active,#go{background:#eac886;color:#19292a}button:disabled{opacity:.4}canvas{display:block;width:100%;touch-action:none;border-radius:8px;background:#465448}#score{font-weight:bold;color:#9cdde9}small{color:#c4ccc0;line-height:2}#log{color:#f1cb88}
+</style><main><header><b>阵　/　河谷会战</b><span id="score"></span><button id="go">开战</button><button id="speed">1×</button><button id="reset">重开</button></header>
+<canvas width="1000" height="600"></canvas>
+<nav><span>全军布阵</span><button data-f="0">横列</button><button data-f="1">新月</button><button data-f="2">锥形</button><span id="unit"></span><button id="hold">驻守</button><button id="auto">自主推进</button></nav>
+<small>蓝方由你指挥。拖动蓝队或选中后点地面。开战前限虚线下方，战中可随时暂停下令。队形越散越容易溃退。击溃全部红队获胜。</small><div id="log"></div></main>
+<script>
+const el=id=>document.getElementById(id),canvas=document.querySelector('canvas'),g=canvas.getContext('2d')
+const forms=[...document.querySelectorAll('[data-f]')],limit=(v,a,b)=>Math.max(a,Math.min(b,v)),dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
+let army,sel,state,time,speed=1,drag,result
+function setup(f=0){
+ army=[];state='ready';time=0;result='';drag=null
+ for(let side of [1,0])for(let i=0;i<6;i++){
+ let rank=Math.min(i,5-i),type=['翼','卫','中'][rank]
+ army.push({side,i,x:125+i*150,y:side?115+rank*25:[420,350+rank*80,510-rank*80][f],type,hp:60,morale:100,mode:'auto',goal:null,contact:false})
+ }
+ sel=army[8];forms.forEach((b,i)=>b.classList.toggle('active',i===f))
+ el('log').textContent='双方各六队，每队 60 人。翼队移动快，卫队耐久，中军正面较强。'
+}
+function order(mode,p=null){if(state==='done'||sel.morale<=0)return;sel.mode=mode;sel.goal=p}
+function step(dt){
+ if(state!=='run')return
+ time+=dt
+ let live=army.filter(u=>u.morale>0)
+ let updates=live.map(u=>{
+ let opponents=live.filter(v=>v.side!==u.side).sort((a,b)=>dist(a,u)-dist(b,u))
+ let target=opponents[0],x=0,y=0,harm=0,pressure=0
+ if(!target)return {u,x,y,harm,pressure}
+ let near=opponents.filter(v=>dist(v,u)<82)
+ u.contact=near.length>0
+ let dest=u.goal||(u.mode==='auto'?target:u)
+ let d=dist(u,dest)
+ if(u.goal&&d<4){u.goal=null;u.mode='hold'}
+ if(d>3&&(u.goal||dist(u,target)>70)){
+ let rate=(u.type==='翼'?22:14)*(u.contact?.38:1)
+ x=(dest.x-u.x)/d*rate;y=(dest.y-u.y)/d*rate
+ }
+ for(let v of live)if(v!==u){
+ let r=dist(v,u),gap=v.side===u.side?92:64
+ if(r<gap){let k=(gap-r)*1.4/Math.max(.1,r);x+=(u.x-v.x||.01)*k;y+=(u.y-v.y)*k}
+ }
+ let supported=live.some(v=>v!==u&&v.side===u.side&&dist(v,u)<126)
+ for(let v of near){
+ let behind=(v.y-u.y)*(u.side?-1:1)>20
+ let split=live.filter(w=>w.side===u.side&&dist(w,v)<82).length
+ harm+=(v.type==='中'?1.6:1.25)*(.45+.55*v.hp/60)*(behind?1.65:1)/split
+ }
+ harm*=u.type==='卫'?.78:1
+ pressure=harm*1.35+Math.max(0,near.length-1)*.85+(near.length&&!supported?.65:0)
+ return {u,x,y,harm,pressure}
+ })
+ for(let {u,x,y,harm,pressure} of updates){
+ u.x=limit(u.x+x*dt,48,952);u.y=limit(u.y+y*dt,42,558)
+ u.hp=Math.max(0,u.hp-harm*dt);u.morale=u.hp?u.morale-pressure*dt:0
+ if(u.morale<=0)el('log').textContent=(u.side?'红':'蓝')+(u.i+1)+' 队溃退 · '+Math.floor(time)+' 秒'
+ }
+ for(let u of army)if(u.morale<=0)u.y+=(u.side?-1:1)*55*dt
+ let count=s=>army.filter(u=>u.side===s&&u.morale>0).length
+ if(!count(0)||!count(1)||time>=180){
+ state='done';result=count(0)===count(1)||time>=180?'平局':count(0)?'蓝方获胜':'红方获胜'
+ }
+}
+function point(e){let r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*1000/r.width,y:(e.clientY-r.top)*600/r.height}}
+canvas.onpointerdown=e=>{
+ let p=point(e),u=army.find(v=>!v.side&&v.morale>0&&dist(p,v)<53)
+ if(u)sel=u
+ drag={p,start:p,u};canvas.setPointerCapture(e.pointerId)
+}
+canvas.onpointermove=e=>{if(drag)drag.p=point(e)}
+canvas.onpointercancel=()=>drag=null
+canvas.onpointerup=e=>{
+ if(!drag)return
+ let p=point(e),move=!drag.u||dist(p,drag.start)>7;drag=null
+ if(!move)return
+ p.x=limit(p.x,48,952);p.y=limit(p.y,state==='ready'?345:42,558)
+ if(state==='ready'){
+ if(army.every(v=>v===sel||dist(v,p)>90))Object.assign(sel,p)
+ else el('log').textContent='队伍太近，请换个空位。'
+ }else order('move',p)
+}
+forms.forEach((b,i)=>b.onclick=()=>setup(i))
+el('reset').onclick=()=>setup(forms.findIndex(b=>b.classList.contains('active')))
+el('go').onclick=()=>{if(state==='done')el('reset').click();else state=state==='run'?'pause':'run'}
+el('speed').onclick=()=>{speed=speed===4?1:speed*2;el('speed').textContent=speed+'×'}
+el('hold').onclick=()=>order('hold');el('auto').onclick=()=>order('auto')
+let field=document.createElement('canvas');field.width=1000;field.height=600
+let bg=field.getContext('2d')
+bg.fillStyle='#52604a';bg.fillRect(0,0,1000,600)
+for(let i=0;i<12000;i++){bg.fillStyle=i%2?'#ffe5a112':'#10292321';bg.fillRect(Math.random()*1000,Math.random()*600,Math.random()*8,2)}
+for(let i=0;i<20;i++){bg.fillStyle='#f5e0ad0f';bg.fillRect(i*50,0,1,600);bg.fillRect(0,i*50,1000,1)}
+function line(a,b){g.strokeStyle='#ffdf98';g.setLineDash([6,6]);g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke();g.setLineDash([])}
+function draw(){
+ g.drawImage(field,0,0);g.textAlign='center';g.font='bold 15px sans-serif'
+ if(state==='ready')line({x:0,y:300},{x:1000,y:300})
+ for(let u of army){
+ let {x,y,side}=u
+ if(u.goal&&u.morale>0)line(u,u.goal)
+ g.globalAlpha=u.morale>0?1:.3
+ g.fillStyle='#14212299';g.fillRect(x-44,y-33,88,66)
+ if(u===sel||u.contact){g.strokeStyle=u===sel?'#ffdf98':'#f49953';g.lineWidth=2;g.strokeRect(x-44,y-33,88,66)}
+ g.fillStyle=side?'#ff9381':'#82deff'
+ for(let j=0;j<u.hp;j++){let a=x-38+j%10*8,b=y-13+Math.floor(j/10)*7;g.fillRect(a,b,5,5)}
+ g.fillStyle='white';g.fillText((u.i+1)+' '+u.type+' '+Math.ceil(u.hp),x,y-17)
+ g.fillStyle='#ffdb86';g.fillRect(x-39,y+28,78*Math.max(0,u.morale)/100,3)
+ g.globalAlpha=1
+ }
+ if(drag)line(sel,drag.p)
+ if(result||state==='pause'){g.fillStyle='#102325de';g.fillRect(350,5,300,44);g.fillStyle='white';g.font='bold 24px system-ui';g.fillText(result||'暂停 · 可下令',500,35)}
+ let total=s=>army.reduce((a,u)=>a+(u.side===s&&u.morale>0?Math.ceil(u.hp):0),0)
+ el('score').textContent='蓝 '+total(0)+'  /  红 '+total(1)+'　'+Math.floor(time)+'s'
+ el('go').textContent={ready:'开战',run:'暂停',pause:'继续',done:'重新布阵'}[state]
+ el('unit').textContent='蓝 '+(sel.i+1)+' 队 · '+(sel.morale<=0?'溃退':{hold:'驻守',auto:'推进',move:'调动'}[sel.mode])
+ forms.forEach(b=>b.disabled=state!=='ready')
+}
+setup()
+let last=0,acc=0
+function frame(now){acc+=Math.min(.1,(now-last)/1000)*speed;last=now
+ while(acc>=.05){step(.05);acc-=.05}
+ draw();requestAnimationFrame(frame)}
+requestAnimationFrame(frame)
+</script></html>
