@@ -1,0 +1,92 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阵 · 交锋 v0.18</title>
+<style>
+body{margin:0;background:#101b1e;color:#eadabc;font:15px system-ui}main{width:min(96%,1000px,145vh);margin:4vh auto}header,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}h1{font: bold 24px serif;letter-spacing:4px;margin-right:auto}small{font:12px system-ui;color:#bcaa88}canvas,input{width:100%;accent-color:#eac785}canvas{border-radius:10px}input{margin:18px 0}button,select{background:#203337;color:inherit;border:1px solid #59645b;border-radius:6px;padding:10px;font:inherit;cursor:pointer}#play{background:#eed194;color:#182226;min-width:80px}output{margin-left:auto;font-variant-numeric:tabular-nums}
+</style><main><header><h1>阵 · 交锋 <small>1 V 1　v0.18</small></h1><select id="mode" aria-label="红方状态"><option>无盾</option><option>举盾</option><option>持盾未举</option></select></header>
+<canvas width="1500" height="750"></canvas><input type="range" min="0" max="2600" value="0" aria-label="回放进度">
+<footer><button id="play"></button><button id="again">重播</button><button id="touch">接触瞬间</button><button id="rate">慢放</button><button id="back">− 帧</button><button id="next">+ 帧</button><output></output></footer></main>
+<script>
+const $=s=>document.querySelector(s),g=$('canvas').getContext('2d'),bar=$('input'),play=$('#play');
+let ms=0,playing=false,rate=1,last=0,raf;
+const ease=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)};
+function line(c,w,...a){
+ g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(a[0],a[1]);
+ for(let i=2;i<a.length;i+=2)g.lineTo(a[i],a[i+1]);g.stroke()
+}
+function oval(x,y,w,h,c){g.fillStyle=c;g.beginPath();g.ellipse(x,y,w,h,0,0,7);g.fill()}
+function paint(){
+ const mode=$('select').selectedIndex,shield=mode!==0,sy=mode===1?350:494;
+ const block=shield&&Math.abs(sy-338)<=99;
+ const hit=block?1000:1060,t=ms-hit;
+ const pulse=(a,b)=>ease(t/a)*(1-ease((t-a)/b));
+ const recoil=pulse(105,380),stagger=pulse(245,630),step=ease((t-70)/380);
+ const approach=ease(ms/880),reach=ease((ms-790)/(hit-790))*(1-ease((t-45)/440));
+ const blue=320+230*approach,red=976+step*(block?36:115);
+ const contact=block?832:941;
+ const tip=blue+200+(contact-750)*reach-recoil*36;
+ const bg=g.createLinearGradient(0,0,0,750);
+ bg.addColorStop(0,'#243941');bg.addColorStop(.48,'#a49070');bg.addColorStop(.49,'#716449');bg.addColorStop(1,'#342e27');
+ g.fillStyle=bg;g.fillRect(0,0,1500,750);
+ for(let j=0;j<3;j++){
+ g.fillStyle=['#42545266','#35474699','#303d39'][j];g.beginPath();g.moveTo(0,380);
+ for(let i=0;i<=1500;i+=10)g.lineTo(i,245+j*45+28*Math.sin(i/123+j*5)+12*Math.cos(i/37+j)+5*Math.sin(i));
+ g.lineTo(1500,380);g.fill()}
+
+ g.lineCap='round';g.lineJoin='round';
+ for(let i=0;i<150;i++)oval(i*193%1500,400+i*71%340,3+i%17,1,'#ffedbd22');
+ function actor(left){
+ const x=left?blue:red,c=left?'#54bddb':'#df694b',ink=left?'#112835':'#381f21';
+ const lean=left?30*reach:-(block?24:80)*stagger;
+ const walk=left?Math.sin(approach*Math.PI*4):Math.sin(step*Math.PI*2);
+ g.save();g.translate(x,570);g.scale(left?1:-1,1);
+ oval(0,4,136,19,'#100e1055');
+ for(const d of [-1,1]){
+ const foot=d*(74+walk*42),fy=-Math.max(0,d*walk)*40;
+ line(ink,31,0,-145,foot*.6+18,-72,foot,fy-12,foot+18,fy-10);
+ line('#9e8662',6,foot-4,fy-32,foot+10,fy-32)}
+ g.translate(0,-140);g.rotate(lean/175);
+ line(ink,83,0,0,0,-106);line(c,62,0,0,0,-106);
+ line('#e8c487',12,-34,-16,34,-16);
+ oval(0,-164,49,53,ink);oval(6,-161,38,41,'#ebc99a');
+ oval(-4,-183,48,32,c);line(ink,12,-44,-169,53,-169);
+ line(ink,9,23,-154,36,-154);
+ g.restore();
+ const shoulder=x+(left?1:-1)*lean*.61;
+ if(left){
+ const hand=tip-155;
+ line(ink,32,shoulder,326,hand-60,391,hand,338);
+ line('#362729',16,tip-448,338,tip-44,338);
+ line('#b99158',6,tip-448,335,tip-44,335);
+ g.fillStyle='#e2ece6';g.beginPath();g.moveTo(tip,338);g.lineTo(tip-68,319);g.lineTo(tip-54,338);g.lineTo(tip-68,357);g.fill();
+ oval(hand,338,19,19,'#edcc99')
+ }else{
+ const sx=x-114+recoil*(block?29:0),y=sy+(block?recoil*9:0);
+ line(ink,31,shoulder,334,x-33,405,shield?sx:x-62,shield?y:458);
+ if(shield){
+ g.save();g.translate(sx,y);g.rotate(block?-.16*recoil:0);
+ oval(0,0,31,101,ink);oval(0,0,25,95,'#e8b96d');oval(0,0,19,85,'#863e32');oval(-10,0,18,24,'#facd83');g.restore()}
+ }}
+ actor(true);actor(false);
+ if(t>=0&&t<230)for(let i=0;i<9;i++){
+ const a=i*2.4,r=10+t*.38;
+ oval(contact+Math.cos(a)*r,338+Math.sin(a)*r,5-t/50,5-t/50,block?'#ffe4a1':'#ff9369')}
+ g.fillStyle='#ffe2af';g.font='bold 30px system-ui';g.fillText('蓝方   /   冲入',55,70);g.fillText('红方   /   '+$('select').value,1140,70);
+ g.fillStyle='#261f21';g.fillRect(1140,92,290,11);g.fillStyle='#ff9678';g.fillRect(1140,92,290*(block||t<0?1:.65),11);
+ $('output').value=(t<0?'接近':block?'格挡 · 100 / 100':'受伤 · 65 / 100')+'　'+(ms/1000).toFixed(2)+' s';
+ bar.value=ms;play.textContent=playing?'暂停':ms>=2600?'重播':'继续'
+}
+function frame(now){
+ ms=Math.min(2600,ms+Math.max(0,now-last)*rate);last=now;
+ playing=ms<2600;paint();if(playing)raf=requestAnimationFrame(frame)
+}
+function seek(x,on=false){
+ cancelAnimationFrame(raf);ms=Math.max(0,Math.min(2600,x));playing=on;last=performance.now();paint();if(on)raf=requestAnimationFrame(frame)
+}
+play.onclick=()=>seek(ms>=2600?0:ms,!playing);
+$('#again').onclick=$('select').onchange=()=>seek(0,true);
+$('#touch').onclick=()=>seek($('select').selectedIndex===1?1000:1060);
+bar.oninput=()=>seek(+bar.value);
+$('#rate').onclick=e=>{rate=rate===1?.25:1;e.target.textContent=rate===1?'慢放':'恢复原速'};
+$('#back').onclick=()=>seek(ms-1000/60);$('#next').onclick=()=>seek(ms+1000/60);
+seek(0,true)
+</script></html>

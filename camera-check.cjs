@@ -1,0 +1,26 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const noop=()=>{},brush=new Proxy({},{get:(_,key)=>key==='createRadialGradient'?()=>({addColorStop:noop}):noop});
+const element=()=>({classList:{toggle:noop},getContext:()=>brush,setPointerCapture:noop,getBoundingClientRect:()=>({width:360,height:640,left:0,top:0})});
+const elements={},document={body:element(),querySelector:element,querySelectorAll:()=>[],createElement:element,getElementById:key=>elements[key]??=element()};
+const page=fs.readFileSync(process.argv[2]||'index.html','utf8');
+const baseline=page.includes('<small>v0.7</small>');
+vm.runInNewContext(page.split('<script>')[1].split('</script>')[0]+`
+const point=(pointerId,clientX,clientY)=>({pointerId,clientX,clientY,button:0});
+const a=point(1,110,270),b=point(2,250,270),c=point(2,285,315);
+const initial=army,anchor=pos(a);
+canvas.onwheel({...a,deltaY:-100,preventDefault:()=>{}});
+assert(Math.hypot(pos(a).x-anchor.x,pos(a).y-anchor.y)<1e-6);
+const z=lens().zoom;
+canvas.onpointerdown(a);canvas.onpointerdown(b);canvas.onpointermove(c);
+assert(tilt>1.25&&lens().zoom>z);
+canvas.onpointerup(c);canvas.onpointermove(point(1,140,290));canvas.onpointerup(a);
+assert.equal(army,initial);
+canvas.onpointerdown(a);canvas.onpointercancel(a);canvas.onpointerup(a);
+assert.equal(army,initial);
+$('higherCam').onclick();assert(depthScale>.72);
+const cam=lens();
+charge();tick();$('play').onclick();reset();charge();assert.equal(lens(),cam);
+$('autoCam').onclick();assert.equal(manual,null);assert.equal(tilt,1.25);
+reset();const old=army;canvas.onpointerdown(a);canvas.onpointerup(a);assert.notEqual(old,army);
+console.log('camera PASS');
+`,{page,console,document,assert,baseline,window:{addEventListener:noop},requestAnimationFrame:noop});

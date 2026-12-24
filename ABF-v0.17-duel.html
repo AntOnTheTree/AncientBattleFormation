@@ -1,0 +1,121 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阵 · 交锋 v0.17</title>
+<style>
+body{margin:0;background:#101b1e;color:#eadabc;font:15px system-ui}main{width:min(96%,1000px,145vh);margin:4vh auto}header,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}h1{font: bold 24px serif;letter-spacing:4px;margin-right:auto}small{font:12px system-ui;color:#bcaa88}canvas,input{width:100%;accent-color:#eac785}canvas{border-radius:10px}input{margin:18px 0}button,select{background:#203337;color:inherit;border:1px solid #59645b;border-radius:6px;padding:10px;font:inherit;cursor:pointer}#play{background:#eed194;color:#182226;min-width:80px}output{margin-left:auto;font-variant-numeric:tabular-nums}
+</style><main><header><h1>阵 · 交锋 <small>1 V 1　v0.17</small></h1><select id="speed" aria-label="冲速"><option value="350">全速冲入</option><option value="230">短程冲入</option></select></header>
+<canvas width="1500" height="750"></canvas><input type="range" min="0" max="2000" value="0" aria-label="回放进度">
+<footer><button id="play">暂停</button><button id="again">重播</button><button id="touch">接触瞬间</button><button id="rate">慢放</button><output></output></footer></main>
+<script>
+const g=document.querySelector('canvas').getContext('2d'),bar=document.querySelector('input'),out=document.querySelector('output');
+let time=0,run,tilt=0,depthScale=1,view={x:0,y:0,zoom:1},ms=0,playing=true,rate=1,last=0;
+function collide(a,b){
+ const dx=a.x-b.x,dy=a.y-b.y,d2=dx*dx+dy*dy;
+ if(d2>=75.69)return;
+ const d=Math.sqrt(d2),nx=d?dx/d:1,ny=d?dy/d:0;
+ const mass=1/(a.inv+b.inv),shift=(8.7-d)*mass*.86;
+ a.x+=nx*shift*a.inv;a.y+=ny*shift*a.inv;
+ b.x-=nx*shift*b.inv;b.y-=ny*shift*b.inv;
+ const closing=Math.max(0,-((a.vx-b.vx)*nx+(a.vy-b.vy)*ny));
+ const impulse=closing*mass*1.04;
+ a.vx+=nx*impulse*a.inv;a.vy+=ny*impulse*a.inv;
+ b.vx-=nx*impulse*b.inv;b.vy-=ny*impulse*b.inv;
+ if(impulse>12){
+  absorb(a,impulse,nx,ny);absorb(b,impulse,-nx,-ny);
+ }
+}
+function absorb(p,j,nx,ny){
+ const shock=j-12;
+ p.strain+=shock;
+ p.damage+=(shock/210)**2;
+ if(p.strain>=p.balance||p.damage>=1)fall(p,nx,ny,j);
+}
+function fall(p,nx,ny,j){
+ p.dead=p.damage>=1;
+ if(p.dead)run.dead[p.blue?0:1]++;
+ p.rise=time+.88+.55*p.damage;run.dirty=true;
+ p.down=true;p.fall=time;p.hit=time;p.fromX=p.x;p.fromY=p.y;
+ if(p.blue)run.losses++;else run.count++;
+ // 地面阻力消耗剩余速度，不再额外施加击飞冲量。
+ const speed=Math.hypot(p.vx,p.vy);
+ p.slideTime=speed/(1350+speed*speed/87);
+ p.dx=p.vx*p.slideTime/2;p.dy=p.vy*p.slideTime/2;
+ p.duration=.29+.12*Math.min(1,speed/300);
+ p.height=Math.min(10,Math.max(0,j-100)*.055);
+ p.side=Math.sign(p.vx*Math.cos(tilt)-p.vy*Math.sin(tilt))||1;
+}
+
+function figure(x,y,blue,angle,lift,stride,spread,flat,front=false){
+ const dx=x-view.x,dy=y-view.y;
+ if(Math.abs(dx*Math.cos(tilt)-dy*Math.sin(tilt))>590/view.zoom+10||Math.abs((dx*Math.sin(tilt)+dy*Math.cos(tilt))*depthScale-lift)>1010/view.zoom+12)return;
+ g.save();g.translate(x,y);g.rotate(-tilt);g.scale(1,1/depthScale);
+ g.translate(0,-lift-4.6+flat*4);g.rotate(angle);g.scale(blue?1:-1,1);
+ g.lineCap='round';g.lineJoin='round';
+ const ink=blue?'#071f34':'#361819',cloth=blue?'#58ceff':'#ff764d';
+ function line(color,width,...v){
+  g.beginPath();g.moveTo(v[0],v[1]);for(let i=2;i<v.length;i+=2)g.lineTo(v[i],v[i+1]);g.strokeStyle=color;g.lineWidth=width;g.stroke();
+ }
+ line(ink,1.12,0,1,-1.3,2.7,-2-stride,4.7-spread);
+ line(ink,1.12,0,1,1+stride,2.6,2+stride,4.7);
+ line(ink,1.05,-.3,-1.8,-2.2,-.6-spread,-3,-.1-spread*2);
+ line(ink,2.8,-.3,1,.45,-2.3);line(cloth,1.65,-.3,1,.45,-2.3);
+ // 装饰层只读取人物姿态。
+ g.save();g.translate(3.3,-1-spread*2);g.rotate((front?-.21:-.67)+.05*stride+.62*flat);
+ const size=(front?1:.72)*(1-.32*flat);g.scale(size,size);g.globalAlpha=(front?1:.78)*(1-.65*flat);
+ line('#30232a',.83,-4,0,5,0);
+ g.fillStyle=blue?'#bbebff':'#ffce89';g.strokeStyle=ink;g.lineWidth=.38;
+ g.beginPath();g.moveTo(4,-.83);g.lineTo(7.2,0);g.lineTo(4,.83);g.lineTo(4.5,0);g.closePath();g.fill();g.stroke();
+ g.restore();
+ line(ink,1.15,.5,-1.9,2,-.6,3.3,-1-spread*2);
+ g.beginPath();g.arc(.6,-4.2,1.43,0,Math.PI*2);g.fillStyle=flat>.95?cloth:'#fff0cb';g.fill();g.strokeStyle=ink;g.lineWidth=.65;g.stroke();
+ g.restore();
+}
+
+function paint(){
+ const speed=+document.querySelector('select').value;
+ time=(ms-780)/1400;
+ run={dead:[0,0],losses:0,count:0};
+ const pair=[1,-1].map(s=>({blue:s===1,x:-4.34*s,y:0,vx:s===1?speed:0,vy:0,inv:1,balance:155,strain:0,damage:0}));
+ if(time>=0)collide(...pair);
+ const t=Math.max(0,time),travel=t<.2?t*(1-t/.4):.1;
+ for(const p of pair){
+ if(time<0&&p.blue)p.x-=16*(1-(ms/780)**2);
+ else if(p.down){const u=Math.min(1,t/p.slideTime);p.x+=p.dx*u*(2-u)}
+ else p.x+=p.vx*travel;
+ }
+ const center=(pair[0].x+pair[1].x)/2;
+ const bg=g.createLinearGradient(0,0,0,750);
+ bg.addColorStop(0,'#243941');bg.addColorStop(.48,'#a49070');bg.addColorStop(.49,'#716449');bg.addColorStop(1,'#342e27');
+ g.fillStyle=bg;g.fillRect(0,0,1500,750);
+ for(let j=0;j<3;j++){
+ g.fillStyle=['#42545266','#35474699','#303d39'][j];g.beginPath();g.moveTo(0,380);
+ for(let i=0;i<=1500;i+=10)g.lineTo(i,245+j*45+28*Math.sin(i/123+j*5)+12*Math.cos(i/37+j)+5*Math.sin(i));
+ g.lineTo(1500,380);g.fill()}
+ g.save();g.translate(750-center*39,561);g.scale(39,39);
+ g.strokeStyle='#e4cf953d';g.lineWidth=.04;g.beginPath();g.ellipse(0,0,16,3,0,0,7);g.stroke();
+ for(const p of pair){
+ const f=p.down?Math.min(1,t/p.duration):0;
+ const lift=p.down?2.6*p.height*f*(1-f):0;
+ g.fillStyle='#19171370';g.beginPath();g.ellipse(p.x,0,3.7+f, .52,0,0,7);g.fill();
+ const lean=p.blue?.24:-.15;
+ figure(p.x,0,p.blue,p.down?lean+(p.side*1.57-lean)*(2*f-f*f):lean*Math.exp(-t*5),lift,p.blue&&time<0?Math.sin(ms*.029):.32,Math.sin(f*Math.PI)*1.2,f,true)
+ }
+ if(t>0&&t<.45)for(let i=1;i<=55;i++){
+ g.fillStyle='rgba(255,219,154,'+(.62*(1-t/.45))+')';g.beginPath();g.arc(Math.sin(i*45)*t*26,-.3-t*(i%19)+32*t*t,.05+i%5*.035,0,7);g.fill()}
+ g.restore();
+ g.font='bold 28px system-ui';g.fillStyle='#92ddff';g.fillText('蓝方  /  冲阵',54,66);g.fillStyle='#ffab89';g.fillText('红方  /  驻守',1250,66);
+ bar.value=ms;out.value=(time<0?'接近':t<.08?'接触':pair[0].down?'双方失衡':'双方站稳')+'　'+(ms/1000).toFixed(2)+' s';
+ play.textContent=playing?'暂停':ms>=2000?'重播':'继续'
+}
+const play=document.getElementById('play');
+function seek(x,on){ms=x;playing=on;last=performance.now();paint()}
+play.onclick=()=>seek(ms>=2000?0:ms,!playing);
+again.onclick=speed.onchange=()=>seek(0,true);
+touch.onclick=()=>seek(780,false);
+bar.oninput=()=>seek(+bar.value,false);
+document.getElementById('rate').onclick=e=>{rate=rate===1?.25:1;e.target.textContent=rate===1?'慢放':'恢复原速'};
+function frame(now){
+ if(playing){ms=Math.min(2000,ms+Math.max(0,now-last)*rate);if(ms===2000)playing=false;paint()}
+ last=now;requestAnimationFrame(frame)
+}
+seek(0,true);requestAnimationFrame(frame)
+</script></html>
